@@ -94,20 +94,13 @@ python -c "import onepiece, onepiece_studio"
 For a local release candidate, it is helpful to smoke-test the running UI:
 
 ```bash
-onepiece-studio demo
-```
-
-Then verify the local app responds, for example at:
-
-```text
-http://localhost:8503
+onepiece-studio workbench
 ```
 
 Useful smoke-check targets:
 
 - UI shell loads
-- Streamlit health endpoint responds
-- demo mode opens without traceback
+- the DataFrame workbench launches and opens a test dataset
 - one representative HDF file can be loaded
 
 ## 6. Minimal Release Checklist

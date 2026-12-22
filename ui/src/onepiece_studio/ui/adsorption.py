@@ -13,9 +13,9 @@ from onepiece.adsorption import (
     copt_profile_points,
 )
 from onepiece_studio.ui.row_actions import (
+    open_selected_plot_atoms,
     render_action_grid,
     selected_dataframe_index,
-    selected_plot_index,
     selected_row_summary,
 )
 
@@ -410,6 +410,11 @@ def _render_adsorption_plots(st: Any, adsorption: pd.DataFrame, gas_refs: dict[s
         index=0,
         key="onepiece_studio_ads_plot_value",
     )
+    plot_type = st.selectbox(
+        "Plot type",
+        ("Distribution and ranking", "Waterfall"),
+        key="onepiece_studio_ads_plot_type",
+    )
     plot_data = adsorption.replace([np.inf, -np.inf], np.nan).dropna(subset=[value_column]).copy()
     plot_data["row_label"] = plot_data.get("Name", plot_data.index.astype(str)).astype(str)
     plot_data["__onepiece_studio_index"] = plot_data.index.astype(str)
@@ -420,6 +425,22 @@ def _render_adsorption_plots(st: Any, adsorption: pd.DataFrame, gas_refs: dict[s
 
     if value_column.startswith("E_ads") and any(pd.isna(value) for value in gas_refs.values()):
         st.caption("Final adsorption-energy columns appear after the required gas references are set.")
+
+    if plot_type == "Waterfall":
+        figure, ordered = _adsorption_waterfall_figure(plot_data, value_column)
+        st.caption(
+            "Waterfall steps are ordered from the most negative to the most positive "
+            "adsorption energy. The final bar is their arithmetic sum."
+        )
+        event = st.plotly_chart(
+            figure,
+            width="stretch",
+            key="onepiece_studio_adsorption_waterfall",
+            on_select="rerun",
+            selection_mode="points",
+        )
+        _render_plot_actions(st, event, ordered, key_prefix="ads_waterfall")
+        return
 
     left, right = st.columns([0.5, 0.5])
     with left:
@@ -444,18 +465,26 @@ def _render_adsorption_plots(st: Any, adsorption: pd.DataFrame, gas_refs: dict[s
         _render_plot_actions(st, event, plot_data, key_prefix="ads_box")
     with right:
         rank = plot_data.sort_values(value_column).head(20)
-        fig = px.bar(
-            rank.sort_values(value_column, ascending=True),
-            x=value_column,
-            y="row_label",
-            color="adsorbate" if "adsorbate" in rank else None,
-            orientation="h",
-            hover_data=[c for c in ["surface_ref_name", "Formula", "dataset_label"] if c in rank],
-            custom_data=["__onepiece_studio_index"],
-            color_discrete_sequence=["#5477C4", "#BD569B", "#B8A037", "#71B436", "#CC6F47"],
+        ranking_display = st.selectbox(
+            "Ranking display",
+            ("Bar chart", "Bump chart"),
+            key="onepiece_studio_ads_ranking_display",
         )
-        _style_plotly(fig, f"Lowest {value_column} rows")
-        fig.update_layout(yaxis=dict(automargin=True), height=620)
+        if ranking_display == "Bump chart":
+            fig, rank = _adsorption_bump_figure(rank, value_column)
+        else:
+            fig = px.bar(
+                rank.sort_values(value_column, ascending=True),
+                x=value_column,
+                y="row_label",
+                color="adsorbate" if "adsorbate" in rank else None,
+                orientation="h",
+                hover_data=[c for c in ["surface_ref_name", "Formula", "dataset_label"] if c in rank],
+                custom_data=["__onepiece_studio_index"],
+                color_discrete_sequence=["#5477C4", "#BD569B", "#B8A037", "#71B436", "#CC6F47"],
+            )
+            _style_plotly(fig, f"Lowest {value_column} rows")
+            fig.update_layout(yaxis=dict(automargin=True), height=620)
         event = st.plotly_chart(
             fig,
             width="stretch",
@@ -464,6 +493,109 @@ def _render_adsorption_plots(st: Any, adsorption: pd.DataFrame, gas_refs: dict[s
             selection_mode="points",
         )
         _render_plot_actions(st, event, rank, key_prefix="ads_rank")
+
+
+def _adsorption_bump_figure(
+    rank_data: pd.DataFrame, value_column: str
+) -> tuple[Any, pd.DataFrame]:
+    """Plot adsorption-energy rank while retaining energy on the x-axis."""
+
+    import plotly.express as px
+
+    ordered = rank_data.sort_values(
+        [value_column, "row_label"], kind="mergesort"
+    ).copy()
+    ordered["adsorption_energy_rank"] = (
+        pd.to_numeric(ordered[value_column], errors="raise")
+        .rank(method="min", ascending=True)
+        .astype(int)
+    )
+    figure = px.line(
+        ordered,
+        x=value_column,
+        y="adsorption_energy_rank",
+        color="adsorbate" if "adsorbate" in ordered else None,
+        markers=True,
+        text="row_label",
+        hover_data=[
+            column
+            for column in ["row_label", "surface_ref_name", "Formula", "dataset_label"]
+            if column in ordered
+        ],
+        custom_data=["__onepiece_studio_index"],
+        color_discrete_sequence=["#5477C4", "#BD569B", "#B8A037", "#71B436", "#CC6F47"],
+    )
+    _style_plotly(figure, f"Lowest {value_column} rows by rank")
+    figure.update_traces(
+        line={"shape": "spline", "width": 2},
+        marker={"size": 9},
+        textposition="middle right",
+    )
+    figure.update_layout(
+        height=620,
+        xaxis_title=value_column,
+        yaxis={
+            "title": "Adsorption-energy rank",
+            "autorange": "reversed",
+            "dtick": 1,
+            "automargin": True,
+        },
+    )
+    return figure, ordered
+
+
+def _adsorption_waterfall_figure(
+    plot_data: pd.DataFrame, value_column: str
+) -> tuple[Any, pd.DataFrame]:
+    """Build the Plotly waterfall used by the adsorption-energy plot panel."""
+
+    import plotly.graph_objects as go
+
+    if value_column not in plot_data:
+        raise KeyError(value_column)
+    ordered = plot_data.replace([np.inf, -np.inf], np.nan).dropna(
+        subset=[value_column]
+    ).copy()
+    if "row_label" not in ordered:
+        ordered["row_label"] = ordered.get(
+            "Name", pd.Series(ordered.index.astype(str), index=ordered.index)
+        ).astype(str)
+    if "__onepiece_studio_index" not in ordered:
+        ordered["__onepiece_studio_index"] = ordered.index.astype(str)
+    ordered = ordered.sort_values(
+        [value_column, "row_label"], kind="mergesort"
+    )
+    labels = ordered["row_label"].astype(str).tolist()
+    values = pd.to_numeric(ordered[value_column], errors="raise").astype(float).tolist()
+    customdata = ordered["__onepiece_studio_index"].astype(str).tolist()
+    figure = go.Figure(
+        go.Waterfall(
+            name=value_column,
+            orientation="v",
+            measure=["relative"] * len(values) + ["total"],
+            x=[*labels, "Total"],
+            y=[*values, 0.0],
+            customdata=[[index] for index in customdata] + [[""]],
+            text=[*(f"{value:+.3f} eV" for value in values), ""],
+            textposition="outside",
+            connector={"line": {"color": "#64748b", "width": 1}},
+            increasing={"marker": {"color": "#CC6F47"}},
+            decreasing={"marker": {"color": "#5477C4"}},
+            totals={"marker": {"color": "#334155"}},
+            hovertemplate=(
+                "%{x}<br>Step: %{y:+.4f} eV"
+                "<br>Cumulative: %{final:+.4f} eV<extra></extra>"
+            ),
+        )
+    )
+    _style_plotly(figure, f"{value_column} waterfall")
+    figure.update_layout(
+        height=650,
+        showlegend=False,
+        xaxis={"tickangle": -55, "automargin": True},
+        yaxis_title=f"Cumulative {value_column} / eV",
+    )
+    return figure, ordered
 
 
 def _render_barriers(st: Any, copt_points: pd.DataFrame, barriers: pd.DataFrame) -> None:
@@ -502,17 +634,26 @@ def _render_barriers(st: Any, copt_points: pd.DataFrame, barriers: pd.DataFrame)
     with left:
         rank = barriers.loc[barriers["n_points"] >= 3].sort_values("forward_barrier_eV").tail(20)
         rank = rank.assign(label=rank["copt_reaction"].astype(str) + " | path " + rank["copt_path_id"].astype(str))
+        rank["__onepiece_studio_index"] = rank.index.astype(str)
         fig = px.bar(
             rank,
             x="forward_barrier_eV",
             y="label",
             orientation="h",
             color="complete_scan",
+            custom_data=["__onepiece_studio_index"],
             color_discrete_map={True: "#5477C4", False: "#CC6F47"},
         )
         _style_plotly(fig, "Apparent copt barrier ranking")
         fig.update_layout(yaxis=dict(automargin=True), height=560)
-        st.plotly_chart(fig, width="stretch")
+        event = st.plotly_chart(
+            fig,
+            width="stretch",
+            key="onepiece_studio_copt_barrier_ranking",
+            on_select="rerun",
+            selection_mode="points",
+        )
+        _render_plot_actions(st, event, rank, key_prefix="copt_rank")
     with right:
         options = barriers.sort_values("forward_barrier_eV", ascending=False)["copt_series_id"].tolist()
         selected = st.selectbox("copt path", options, format_func=_short_series_label)
@@ -566,7 +707,12 @@ def _render_barriers(st: Any, copt_points: pd.DataFrame, barriers: pd.DataFrame)
 
 
 def _render_plot_actions(st: Any, event: Any, dataframe: pd.DataFrame, *, key_prefix: str) -> None:
-    selected_index = selected_plot_index(event)
+    selected_index = open_selected_plot_atoms(
+        st,
+        event,
+        dataframe,
+        key_prefix=key_prefix,
+    )
     if selected_index is None:
         return
     if selected_index not in dataframe.index:

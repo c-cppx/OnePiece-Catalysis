@@ -51,7 +51,7 @@ described elsewhere in the docs.
 
 The underlying script is:
 
-- `notebooks/catalysis_hub_tutorial/build_catalysis_hub_worked_example.py`
+- `../OnePieceApplications/notebooks/catalysis_hub_tutorial/build_catalysis_hub_worked_example.py`
 
 It reads the bundled dataset, enriches it with reconstructed adsorption
 energies, and writes figures plus summary tables.
@@ -163,20 +163,21 @@ does **not** demonstrate:
 Those workflows are documented separately in:
 
 - [VASP Charge And DOS Workflows](vasp_charge_and_dos.md)
-- [Recommended Analysis Views](recommended_analysis_views.md)
+- [DataFrame Graph Workbench](node_workbench_design.md)
 
 ## How To Reproduce The Example
 
 Run:
 
 ```bash
-python notebooks/catalysis_hub_tutorial/build_catalysis_hub_worked_example.py
+cd ../OnePieceApplications
+PYTHONPATH=../OnePiece/src python notebooks/catalysis_hub_tutorial/build_catalysis_hub_worked_example.py
 ```
 
 The script writes:
 
 - figures into `docs/source/_static/worked_examples/catalysis_hub/`
-- summary tables into `notebooks/catalysis_hub_tutorial/outputs/`
+- summary tables into `../OnePieceApplications/notebooks/catalysis_hub_tutorial/outputs/`
 
 ## Practical Takeaway
 

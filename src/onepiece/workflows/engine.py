@@ -26,8 +26,12 @@ from onepiece.automation import (
 )
 from onepiece.dftdataframe_import import add_input_parameter_checks
 from onepiece.ir import add_ir_peak_matches
-from onepiece.provenance import workflow_activity
-from onepiece.thermo import add_gibbs_free_energy
+from onepiece.provenance import WORKFLOW_AUDIT_ATTR, dataframe_operation_metadata, workflow_activity
+from onepiece.thermo import (
+    FREE_ENERGY_EXPRESSION_COLUMN,
+    add_free_energy_expressions,
+    add_gibbs_free_energy,
+)
 from onepiece.vasp import (
     add_adsorbate_charge_descriptors,
     add_projected_dos_descriptors,
@@ -52,8 +56,16 @@ def apply_operations(dataframe: pd.DataFrame, operations: list[dict[str, Any]]) 
         before = active
         input_entity = f"dataframe:step-{index - 1}"
         output_entity = f"dataframe:step-{index}"
+        used_columns = _operation_used_columns(operation, before)
+        row_filter_reason = _operation_filter_reason(operation)
         try:
             active = apply_operation(active, operation)
+            operation_metadata = dataframe_operation_metadata(
+                before,
+                active,
+                used_columns=used_columns,
+                row_filter_reason=row_filter_reason,
+            )
             audit_log.append(
                 workflow_activity(
                     step_index=index,
@@ -65,11 +77,18 @@ def apply_operations(dataframe: pd.DataFrame, operations: list[dict[str, Any]]) 
                     rows_after=len(active),
                     columns_before=[str(column) for column in before.columns],
                     columns_after=[str(column) for column in active.columns],
+                    operation_metadata=operation_metadata,
                 )
             )
         except Exception as exc:
             error = f"Step {index} failed: {operation.get('label', operation.get('kind'))}: {exc}"
             messages.append(error)
+            operation_metadata = dataframe_operation_metadata(
+                before,
+                before,
+                used_columns=used_columns,
+                row_filter_reason=row_filter_reason,
+            )
             audit_log.append(
                 workflow_activity(
                     step_index=index,
@@ -81,9 +100,11 @@ def apply_operations(dataframe: pd.DataFrame, operations: list[dict[str, Any]]) 
                     rows_after=len(before),
                     columns_before=[str(column) for column in before.columns],
                     columns_after=[str(column) for column in before.columns],
+                    operation_metadata=operation_metadata,
                     error=error,
                 )
             )
+    active.attrs[WORKFLOW_AUDIT_ATTR] = list(audit_log)
     return WorkflowResult(dataframe=active, messages=messages, audit_log=audit_log)
 
 
@@ -251,13 +272,14 @@ def _derive_vasp_charge_descriptors(df: pd.DataFrame, operation: dict[str, Any])
     return add_adsorbate_charge_descriptors(
         df,
         charge_source=str(operation.get("charge_source", "acf")),
-        acf_path_column=str(operation.get("acf_path_column", "acf_path")),
-        chgcar_path_column=str(operation.get("chgcar_path_column", "chgcar_path")),
+        acf_path_column=str(operation.get("acf_path_column", "")),
+        chgcar_path_column=str(operation.get("chgcar_path_column", "")),
         calculation_path_column=str(operation.get("calculation_path_column", "Path")),
         structure_column=str(operation.get("structure_column", "struc")),
         acf_filename=str(operation.get("acf_filename", "ACF.dat")),
         filename=str(operation.get("filename", "CHGCAR")),
         config=_operation_workflow_config(operation),
+        evaluation_mode=operation.get("evaluation_mode"),
     )
 
 
@@ -265,10 +287,11 @@ def _derive_vasp_pdos_descriptors(df: pd.DataFrame, operation: dict[str, Any]) -
     return add_projected_dos_descriptors(
         df,
         operation.get("integrations", []),
-        doscar_path_column=str(operation.get("doscar_path_column", "doscar_path")),
+        doscar_path_column=str(operation.get("doscar_path_column", "")),
         calculation_path_column=str(operation.get("calculation_path_column", "Path")),
         structure_column=str(operation.get("structure_column", "struc")),
         filename=str(operation.get("filename", "DOSCAR")),
+        evaluation_mode=operation.get("evaluation_mode"),
     )
 
 
@@ -278,9 +301,10 @@ def _derive_ase_analysis_descriptors(df: pd.DataFrame, operation: dict[str, Any]
         structure_column=str(operation.get("structure_column", "struc")),
         include_pdos=bool(operation.get("include_pdos", False)),
         calculation_path_column=str(operation.get("calculation_path_column", "Path")),
-        doscar_path_column=str(operation.get("doscar_path_column", "doscar_path")),
+        doscar_path_column=str(operation.get("doscar_path_column", "")),
         dos_filename=str(operation.get("filename", "DOSCAR")),
         config=_operation_workflow_config(operation),
+        evaluation_mode=operation.get("evaluation_mode"),
     )
 
 
@@ -344,11 +368,26 @@ def _derive_gibbs_free_energy(df: pd.DataFrame, operation: dict[str, Any]) -> pd
         temperature=float(operation.get("temperature", 298.15)),
         energy_column=str(operation.get("energy_column", "E")),
         output_column=str(operation.get("output_column", "G")),
+        expression_column=str(operation.get("expression_column", FREE_ENERGY_EXPRESSION_COLUMN)) or None,
+        expression_elements=operation.get("elements"),
+    )
+
+
+def _derive_free_energy_expressions(df: pd.DataFrame, operation: dict[str, Any]) -> pd.DataFrame:
+    energy_column = str(operation.get("energy_column", "")).strip() or None
+    return add_free_energy_expressions(
+        df,
+        energy_column=energy_column,
+        elements=operation.get("elements"),
+        output_column=str(operation.get("output_column", FREE_ENERGY_EXPRESSION_COLUMN)),
+        source_column=str(operation.get("source_column", "free_energy_source_column")) or None,
+        missing_terms_column=str(operation.get("missing_terms_column", "free_energy_missing_terms")) or None,
+        formula_column=str(operation.get("formula_column", "Formula")),
     )
 
 
 def _derive_gibbs_adsorption(df: pd.DataFrame, operation: dict[str, Any]) -> pd.DataFrame:
-    return add_elemental_adsorption_free_energy(
+    result = add_elemental_adsorption_free_energy(
         df,
         _normalized_gas_references(operation.get("gas_references")),
         temperature=float(operation.get("temperature", 298.15)),
@@ -357,6 +396,16 @@ def _derive_gibbs_adsorption(df: pd.DataFrame, operation: dict[str, Any]) -> pd.
         output_column=str(operation.get("output_column", "adsorption_free_energy")),
         reference_assignment_kwargs=_operation_reference_assignment_kwargs(operation),
     )
+    if bool(operation.get("ensure_free_energy_expression", True)):
+        expression_column = str(operation.get("expression_column", FREE_ENERGY_EXPRESSION_COLUMN))
+        if expression_column and expression_column not in result.columns:
+            result = add_free_energy_expressions(
+                result,
+                energy_column=str(operation.get("energy_column", "E")),
+                elements=operation.get("elements"),
+                output_column=expression_column,
+            )
+    return result
 
 
 def _derive_expression(df: pd.DataFrame, operation: dict[str, Any]) -> pd.DataFrame:
@@ -396,6 +445,7 @@ _OPERATION_HANDLERS = {
     "exclude_by_match_rules": _exclude_by_match_rules,
     "derive_adsorption_columns": _derive_adsorption_columns,
     "derive_gibbs_free_energy": _derive_gibbs_free_energy,
+    "derive_free_energy_expressions": _derive_free_energy_expressions,
     "derive_gibbs_adsorption": _derive_gibbs_adsorption,
     "derive_expression": _derive_expression,
     "filter": _filter_rows,
@@ -424,6 +474,164 @@ def _operation_workflow_config(operation: Mapping[str, Any]) -> ProjectWorkflowC
 
 def _operation_reference_assignment_kwargs(operation: Mapping[str, Any]) -> dict[str, object]:
     return _operation_workflow_config(operation).reference_assignment_kwargs()
+
+
+def _operation_used_columns(operation: Mapping[str, Any], dataframe: pd.DataFrame) -> list[str]:
+    kind = str(operation.get("kind", ""))
+    columns: list[str] = []
+
+    def add(value: Any) -> None:
+        if value is None:
+            return
+        if isinstance(value, str):
+            text = value.strip()
+            if text:
+                columns.append(text)
+            return
+        if isinstance(value, list | tuple | set):
+            for item in value:
+                add(item)
+
+    for key in (
+        "left",
+        "right",
+        "column",
+        "value_column",
+        "structure_column",
+        "energy_column",
+        "gibbs_column",
+        "formula_column",
+        "frequency_column",
+        "species_column",
+        "encut_column",
+        "kpoints_grid_column",
+        "doscar_path_column",
+        "calculation_path_column",
+        "acf_path_column",
+        "chgcar_path_column",
+    ):
+        add(operation.get(key))
+    add(operation.get("group_columns"))
+    add(operation.get("columns"))
+
+    if kind in {"count_element", "count_all_elements"} and not str(operation.get("structure_column", "")).strip():
+        add(structure_columns_in_frame(dataframe))
+    if kind == "derive_expression":
+        identifiers = re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", str(operation.get("expression", "")))
+        add([identifier for identifier in identifiers if identifier in dataframe.columns])
+
+    for column in _default_used_columns(kind, operation):
+        if column in dataframe.columns:
+            add(column)
+
+    seen: set[str] = set()
+    result: list[str] = []
+    for column in columns:
+        if column in seen:
+            continue
+        seen.add(column)
+        result.append(column)
+    return result
+
+
+def _default_used_columns(kind: str, operation: Mapping[str, Any]) -> tuple[str, ...]:
+    if kind in {"derive_adsorption_columns", "derive_recipe_adsorption", "derive_gibbs_adsorption"}:
+        return (
+            "Name",
+            "Path",
+            "relative_path",
+            "Formula",
+            "E",
+            "G",
+            "adsorbate",
+            "delta_C",
+            "delta_H",
+            "surface_key",
+            "surface_ref_name",
+            "surface_ref_E",
+            "surface_ref_status",
+            "struc",
+            "structure",
+            "atoms",
+            "CONTCAR_atoms",
+        )
+    if kind == "derive_gibbs_free_energy":
+        energy_column = str(operation.get("energy_column", "E"))
+        return (
+            energy_column,
+            "Name",
+            "Path",
+            "path",
+            "Formula",
+            "phase",
+            "record_class",
+            "record_kind",
+            "E_ZPE",
+            "Cv_trans",
+            "Cv_rot",
+            "Cv_vib",
+            "S_trans",
+            "S_rot",
+            "S_vib",
+            "struc",
+            "CONTCAR",
+            "structure",
+            "atoms",
+        )
+    if kind == "derive_free_energy_expressions":
+        energy_column = str(operation.get("energy_column", "")).strip() or "E"
+        formula_column = str(operation.get("formula_column", "Formula"))
+        return (energy_column, formula_column)
+    if kind == "derive_curation":
+        return (
+            str(operation.get("energy_column", "E")),
+            "Name",
+            "fmax",
+            "is_copt",
+            "struc",
+            "structure",
+            "atoms",
+            "CONTCAR_atoms",
+        )
+    if kind in {"derive_structure_descriptors", "derive_ase_analysis_descriptors"}:
+        return (
+            "Name",
+            "Path",
+            "Formula",
+            "E",
+            "struc",
+            "structure",
+            "atoms",
+            "CONTCAR_atoms",
+            "surface_ref_name",
+        )
+    if kind == "derive_reaction_network":
+        return ("Name", "Path", "adsorbate", "is_copt", "reaction_system_name")
+    if kind == "derive_input_parameter_checks":
+        return ("input_encut", "input_kpoints_grid")
+    if kind == "derive_ir_peak_matches":
+        return ("frequencies_cm1", "adsorbate")
+    if kind == "derive_vasp_charge_descriptors":
+        return ("Path", "struc")
+    if kind == "derive_vasp_pdos_descriptors":
+        return ("Path", "struc")
+    return ()
+
+
+def _operation_filter_reason(operation: Mapping[str, Any]) -> str:
+    kind = str(operation.get("kind", ""))
+    label = str(operation.get("label") or "").strip()
+    if label and kind in {"filter", "exclude_exact_names", "exclude_by_match_rules", "derive_curation"}:
+        return label
+    if kind == "filter":
+        return f"{operation.get('column', 'column')} {operation.get('operator', '')} {operation.get('value', '')}".strip()
+    if kind == "exclude_exact_names":
+        return f"excluded exact names from {operation.get('column', 'Name')}"
+    if kind == "exclude_by_match_rules":
+        return f"excluded rows matching rules in {operation.get('column', 'Name')}"
+    if kind == "derive_curation" and str(operation.get("action", "exclude")) == "exclude":
+        return "common DFT curation rules"
+    return ""
 
 
 def _filter_mask(df: pd.DataFrame, operation: dict[str, Any]) -> pd.Series:

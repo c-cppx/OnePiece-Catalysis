@@ -1,187 +1,139 @@
-# Tutorial: Install, Launch, And Use onepiece-studio
+# Tutorial: Work With DataFrames In OnePiece Studio
 
-## 1. Install The Package
-
-For backend-only Python workflows:
+## Install
 
 ```bash
-pip install onepiece
+conda env update -n OnePiece -f environment.yml --prune
+conda activate OnePiece
+pip install -e . -e ./ui
+onepiece-studio doctor
 ```
 
-For the full UI workbench:
+## Launch
 
 ```bash
-pip install onepiece-studio
+onepiece-studio workbench
 ```
 
-For development in a local checkout:
+Open a dataset directly when desired:
 
 ```bash
-pip install -e .[dev]
+onepiece-studio workbench /path/to/table.csv
 ```
 
-## 2. Run The Built-In Package QA
+CSV, TSV, JSON, Parquet, and HDF DataFrames are supported.
 
-The package ships with a bundled Catalysis-Hub reference dataset and a
-self-test command.
+## Understand The Graph
 
-Run:
+A rectangle is a DataFrame state. An arrow is a transformation. The arrow label
+summarizes the operation that produces the next DataFrame.
+
+Clicking a DataFrame node displays its table and schema in the lower panel.
+Clicking a transformation edge displays its parameters in the right inspector.
+Selecting a node does not create data or execute an operation.
+
+## Create A Calculated Column
+
+1. Select the source DataFrame.
+2. Press **Transform DataFrame…**.
+3. Choose **Calculate columns**.
+4. Edit the edge parameters:
+
+   ```json
+   {
+     "expressions": {
+       "C": "A + B"
+     }
+   }
+   ```
+
+5. Press **Preview**.
+6. Inspect the prospective table and the columns-added summary.
+7. Press **Apply transformation**.
+
+The result becomes a new DataFrame node. The source remains unchanged.
+
+## Filter Rows
+
+Create a **Filter rows** transformation and enter a pandas expression:
+
+```json
+{
+  "expression": "converged == True and E.notna()"
+}
+```
+
+The preview reports the input and output row counts before the filter is
+materialized.
+
+## Work With Names And Paths
+
+Use **Split or extract text** for structured folder-name information:
+
+```json
+{
+  "source": "Name",
+  "target": "surface_ref",
+  "separator": "/",
+  "part": 2
+}
+```
+
+No folder naming convention is assumed by the workbench. The operation is
+configured explicitly for the current dataset.
+
+## Merge DataFrames
+
+1. Open both DataFrames.
+2. Select both entries in the left DataFrames list using Shift/Cmd-click.
+3. Choose **Merge or join DataFrames**.
+4. Configure keys and cardinality:
+
+   ```json
+   {
+     "how": "left",
+     "on": ["material_id"],
+     "validate": "many_to_one"
+   }
+   ```
+
+5. Preview and apply the edge.
+
+Cardinality errors are shown without replacing the last valid result.
+
+## Use A Python Function
+
+Choose **Apply Python function** for an operation that is clearer as pandas
+code:
+
+```python
+def transform(df):
+    result = df.copy()
+    result["surface_ref"] = result["Name"].str.split("/").str[2]
+    return result
+```
+
+The function must return a DataFrame. Studio asks for confirmation before
+executing project Python code.
+
+## Scientific Templates
+
+The **Templates** menu provides optional starting expressions for scientific
+calculations. A template creates an ordinary generic transformation edge. Map
+its placeholder columns and variables to the current DataFrame, preview the
+calculation, and apply it like any other operation.
+
+## Save And Reopen
+
+Press **Save project**. Keep the generated JSON and HDF files together. The JSON
+contains the graph and operation parameters; the HDF contains safe JSON-encoded
+DataFrame snapshots. Opening the project verifies the HDF checksum and restores
+the graph, tables, parameters, and positions.
+
+## Package QA
 
 ```bash
 onepiece-studio qa
 ```
 
-This verifies that:
-
-- the packaged reference dataset is present
-- the backend can read the HDF file
-- Catalysis-Hub adsorption energies can be reconstructed
-- the reconstructed values match the stored reaction energies to numerical
-  precision
-
-Typical successful output looks like:
-
-```text
-[PASS] catalysis-hub self-test
-- rows: 133
-- adsorbate_rows: 34
-- computed_adsorption_rows: 9
-```
-
-## 3. Launch The UI
-
-### Bundled Tutorial Dataset
-
-```bash
-onepiece-studio tutorial
-```
-
-This is the recommended first launch for new catalysis users because it opens a
-known-good bundled adsorption dataset.
-
-### Demo Mode
-
-```bash
-onepiece-studio demo
-```
-
-### Local HDF Mode
-
-```bash
-onepiece-studio hdf "/path/to/database.hdf" --key df --title "Local Database"
-```
-
-The UI runs locally in the browser through Streamlit. In this project the most
-common address is:
-
-```text
-http://localhost:8503
-```
-
-## 4. Understand The Workflow Model
-
-OnePiece Studio is designed around a simple idea:
-
-1. a local dataset is loaded into a `pandas.DataFrame`
-2. OnePiece applies scientific DataFrame operations in the backend
-3. OnePiece Studio lets you inspect, filter, visualize, and save that work
-
-The UI is not meant to replace scientific thinking. It is meant to make the
-DataFrame workflow reproducible and easier to inspect.
-
-## 5. First-Day Beginner Path
-
-For a student who is just joining a computational catalysis project, the
-recommended path is:
-
-1. launch `onepiece-studio tutorial`
-2. open `Data Sources` and note how the bundled example is represented
-3. in `Workflow`, add `Adsorption + Gibbs analysis starter`
-4. go to `Records` and inspect the added `G` and `adsorption_free_energy`
-   columns
-5. go to `Visualize` and start with the `Adsorption analysis` preset
-
-This sequence keeps the student inside backend-driven DataFrame operations while
-giving them immediate visual feedback.
-
-For a more explicit first-day onboarding page, see:
-
-- [First Day Guide For A Bachelor Student](first_day_student.md)
-- [Load Your First Lab Dataset](load_first_lab_dataset.md)
-
-## 6. Typical First Actions In The UI
-
-### Search And Filter
-
-Use the Controlroom to:
-
-- search by `Name`, `Formula`, dataset, or source path
-- filter by composition, materials-system logic, numeric windows, or row state
-- keep only rows that belong in the active analysis set
-
-```{image} _static/screenshots/records.png
-:alt: OnePiece Studio records view
-:class: screenshot
-```
-
-### Visualize
-
-Use the Visualize tab to build scatter plots and comparison plots from numeric
-columns.
-
-Good first plots are:
-
-- energy versus composition
-- formation energy versus surface area
-- adsorption energy versus descriptor columns
-- quality metrics such as `fmax`
-
-If you are working with ASE/VASP-enriched adsorption datasets, the most useful
-recommended views are documented in:
-
-- [Recommended Analysis Views](recommended_analysis_views.md)
-
-```{image} _static/screenshots/visualize.png
-:alt: OnePiece Studio visualization view
-:class: screenshot
-```
-
-### Inspect The Schema
-
-Before a workflow becomes large, use the Schema tab to confirm:
-
-- which columns are numeric
-- which columns are object-like
-- which columns contain ASE structures
-- which columns contain missing values
-
-```{image} _static/screenshots/schema.png
-:alt: OnePiece Studio schema view
-:class: screenshot
-```
-
-## 7. Work With Scientific State, Not Just Tables
-
-The package supports:
-
-- workflow operations
-- saved views
-- source blocks
-- row-state curation
-- workbook edits
-- project save/load
-
-This is what turns the software from a passive table viewer into a real local
-scientific workbench.
-
-## 8. Use The Existing Dataset Tutorials As Worked Examples
-
-The package docs still include Cu/Ga-oriented pages because they are useful as
-worked scientific examples:
-
-- how phase-like analysis columns are interpreted
-- how structure, energy, and provenance coexist in one DataFrame
-- how OnePiece Studio maps domain-specific columns into useful views
-
-Those pages are best read as examples of how to shape your own local dataset
-for the workbench.
+This verifies the bundled scientific reference dataset and backend calculations.

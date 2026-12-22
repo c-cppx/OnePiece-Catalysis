@@ -47,10 +47,11 @@ thermochemistry + adsorption/reference bookkeeping
 phase diagrams, reaction paths, filters, UI, reports
 ```
 
-The backend package, `onepiece`, owns the scientific operations. The frontend
-package, `onepiece_studio`, owns Streamlit layout, session state, and rendering.
-That split is important: the UI should collect intent and display results, while
-the backend remains scriptable from notebooks, tests, and batch workflows.
+The backend package, `onepiece`, owns the scientific and generic DataFrame
+operations. The frontend package, `onepiece_studio`, owns Tk layout, graph
+selection, edge editing, and table presentation. That split is important: the
+UI collects intent and displays results, while the backend remains scriptable
+from notebooks, tests, and batch workflows.
 
 ## Major Backend Responsibilities
 
@@ -146,7 +147,7 @@ is actually analyzed:
 - each operation adds interpretable columns.
 - reference matching is explicit enough to be tested.
 - VASP-specific file parsing is isolated from UI code.
-- the Streamlit app is a workbench over backend operations, not the source of
+- the DataFrame graph workbench presents backend operations, not the source of
   scientific truth.
 
 This makes the package usable from a notebook, a script, a saved workflow, or

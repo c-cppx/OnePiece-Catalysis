@@ -62,5 +62,5 @@ In other words:
 
 - [ASE Structures In DataFrames](ase_structures_in_dataframes.md)
 - [VASP Charge And DOS Workflows](vasp_charge_and_dos.md)
-- [ASE To UI Workflow Mapping](ase_to_ui_workflow_mapping.md)
+- [DataFrame Graph Workbench](node_workbench_design.md)
 - [OnePiece Backend API Contract](onepiece_backend_api.md)

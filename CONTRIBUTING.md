@@ -7,7 +7,7 @@ This repository ships two Python distributions:
 | Distribution | Code | What it is |
 |---|---|---|
 | `onepiece` | `src/onepiece/` | Backend: data import, energies, thermochemistry, storage |
-| `onepiece-studio` | `ui/src/onepiece_studio/` | Streamlit workbench on top of the backend |
+| `onepiece-studio` | `ui/src/onepiece_studio/` | Thin Tk V2 workflow tracer on top of the backend |
 
 The UI package depends on the backend. There is exactly one copy of each
 package — do not add copies of `onepiece_studio` elsewhere in the tree.
@@ -44,6 +44,7 @@ packages editable; nothing relies on `PYTHONPATH`.
 
 ```bash
 onepiece-studio                # welcome page: tutorial, open file, recent files
+onepiece-studio v2 PROJECT     # open a V2 or migratable workspace explicitly
 onepiece-studio tutorial       # open the bundled Catalysis-Hub dataset directly
 onepiece-studio doctor         # environment self-check
 onepiece-studio qa             # dataset round-trip self-test
@@ -55,6 +56,11 @@ onepiece-studio qa             # dataset round-trip self-test
   committing.
 - Pure data logic (parsing, energetics, frame transforms) belongs in the
   backend, never in `ui/` — the UI renders and delegates.
+- New workflow UI features target `dataframe_workbench_v2.py`. The older
+  workbench is a migration input, not a second implementation target.
+- Every derived Studio frame must be created by a registered
+  DataFrame-to-DataFrame operation. Views consume prepared frames and never
+  filter or calculate scientific columns.
 - HDF files are read through `onepiece.sources.core.read_hdf_path` only;
   it owns the error messages and the NumPy pickle-compat shim
   (`onepiece._compat`).

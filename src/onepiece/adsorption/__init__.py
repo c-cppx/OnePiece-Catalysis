@@ -24,6 +24,8 @@ from onepiece.adsorption.energies import (
     add_elemental_adsorption_free_energy,
     add_recipe_adsorption_energies,
     adsorption_view,
+    calculate_adsorption_energy,
+    normalize_adsorption_energy_per_adsorbate,
 )
 from onepiece.adsorption.formulas import (
     ADSORBATE_PATTERN,
@@ -55,8 +57,8 @@ from onepiece.adsorption.references import (
     GasReferences,
     annotate_adsorbates,
     assign_references_before_merge,
-    assign_surface_references,
     assign_surface_reference_descendants,
+    assign_surface_references,
     choose_surface_references,
     default_room_temperature_phase,
     infer_adsorbate_recipe,
@@ -66,10 +68,26 @@ from onepiece.adsorption.references import (
     read_onepiece_hdf,
     read_onepiece_hdfs,
 )
+from onepiece.adsorption.sites import (
+    DEFAULT_ADSORBATE_ELEMENTS,
+    add_adsorption_site_average_bader_charge,
+    add_adsorption_site_columns,
+    adsorption_site_from_structure,
+)
+from onepiece.adsorption.visualization import (
+    adsorption_bonds,
+    adsorption_neighbourhood_indices,
+    plot_adsorption_views,
+    prepare_adsorption_render_atoms,
+    save_adsorption_views,
+)
 
 __all__ = [
+    "adsorption_bonds",
+    "adsorption_neighbourhood_indices",
     "ADSORBATE_PATTERN",
     "DEFAULT_ADSORBATE_TOKENS",
+    "DEFAULT_ADSORBATE_ELEMENTS",
     "DEFAULT_FORMULA_GAS_SPECIES",
     "DEFAULT_NAME_DELIMITERS",
     "DEFAULT_REFERENCE_DESCENDANT_MARKERS",
@@ -79,6 +97,8 @@ __all__ = [
     "NAME_COPT_PATTERN",
     "NON_METAL_REFERENCE_ELEMENTS",
     "add_adsorption_energies",
+    "add_adsorption_site_columns",
+    "add_adsorption_site_average_bader_charge",
     "add_catalysis_hub_adsorption_energies",
     "add_element_count_columns",
     "add_elemental_adsorption_energy",
@@ -86,6 +106,11 @@ __all__ = [
     "add_recipe_adsorption_energies",
     "adsorbate_counts_from_structures",
     "adsorption_view",
+    "calculate_adsorption_energy",
+    "normalize_adsorption_energy_per_adsorbate",
+    "adsorption_site_from_structure",
+    "plot_adsorption_views",
+    "prepare_adsorption_render_atoms",
     "annotate_adsorbates",
     "annotate_copt_paths",
     "assign_references_before_merge",
@@ -113,6 +138,7 @@ __all__ = [
     "read_onepiece_hdfs",
     "row_element_count_map",
     "row_elements",
+    "save_adsorption_views",
     "structure_columns_in_frame",
     "surface_key_from_name",
 ]

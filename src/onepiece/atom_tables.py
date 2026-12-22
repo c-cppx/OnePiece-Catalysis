@@ -3,12 +3,10 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from ase import Atoms
-from ase.io import read
 
 from onepiece.frame_utils import ensure_name_index, row_name
 
@@ -39,14 +37,13 @@ def ensure_structure_columns(
     *,
     preferred_structure_column: str = "CONTCAR",
     fallback_columns: Sequence[str] = ("struc", "structure", "atoms"),
-    path_column: str = "contcar_path",
 ) -> pd.DataFrame:
     """Ensure a preferred atom-order structure column exists for atom tables.
 
     The returned frame always contains ``preferred_structure_column`` and a
     ``structure_source_for_atom_table`` status column. The preferred structure is
-    kept when present, read from ``path_column`` when possible, and otherwise
-    copied from the first available fallback structure column.
+    kept when present and otherwise copied from the first available materialized
+    fallback structure column. Evaluation never reopens calculation folders.
     """
     df = frame.copy()
     if preferred_structure_column not in df.columns:
@@ -58,17 +55,6 @@ def ensure_structure_columns(
         if _is_atoms(preferred):
             df.at[index, "structure_source_for_atom_table"] = preferred_structure_column
             continue
-
-        contcar_path = _path_or_none(row.get(path_column))
-        if contcar_path is not None and contcar_path.exists():
-            try:
-                atoms = read(contcar_path, index=-1)
-            except Exception:
-                atoms = None
-            if _is_atoms(atoms):
-                df.at[index, preferred_structure_column] = atoms
-                df.at[index, "structure_source_for_atom_table"] = path_column
-                continue
 
         for column in fallback_columns:
             fallback = row.get(column)
@@ -111,8 +97,14 @@ def atomic_properties_multiindex_table(
         populations = _as_array(row.get("integrated_electron_populations"))
         charges = _as_array(row.get("atomic_charges"))
         magnetic_moments = _as_array(row.get("atomic_magnetic_moments"))
+        magnetic_moment_source = row.get("magnetic_moment_source")
         if atoms is None:
             continue
+        if magnetic_moments is None:
+            ase_magmoms = _as_array(getattr(atoms, "arrays", {}).get("magmoms"))
+            if ase_magmoms is not None and len(ase_magmoms) == len(atoms):
+                magnetic_moments = ase_magmoms
+                magnetic_moment_source = "ase_final_array"
         positions = np.asarray(atoms.get_positions(), dtype=float)
         symbols = atoms.get_chemical_symbols()
         for atom_index, symbol in enumerate(symbols):
@@ -126,6 +118,7 @@ def atomic_properties_multiindex_table(
                 "integrated_electron_population": _array_value(populations, atom_index),
                 "atomic_charge_e": _array_value(charges, atom_index),
                 "atomic_magnetic_moment_muB": _array_value(magnetic_moments, atom_index),
+                "magnetic_moment_source": magnetic_moment_source,
             }
             for column in metadata_columns:
                 if column in row.index:
@@ -144,9 +137,91 @@ def atomic_properties_multiindex_table(
             "integrated_electron_population",
             "atomic_charge_e",
             "atomic_magnetic_moment_muB",
+            "magnetic_moment_source",
             *metadata_columns,
         ],
     )
+
+
+def select_atom_value(
+    atom_frame: pd.DataFrame,
+    *,
+    atom_index: int,
+    column: str,
+    output_column: str | None = None,
+    name: str | None = None,
+    require_all: bool = False,
+) -> pd.DataFrame:
+    """Return one atom property as a calculation-grain ``Name`` table.
+
+    With no ``name``, the selected atom index is resolved independently for
+    every calculation in the Atom Frame. Supplying ``name`` returns only that
+    calculation. Missing atom indices remain ``NaN`` unless ``require_all`` is
+    true. The result is deliberately calculation-grain so it can be merged
+    into an ordinary V2 Calculation Frame using the existing merge operation.
+    """
+
+    selected_index = int(atom_index)
+    if selected_index < 0:
+        raise ValueError("atom_index must be non-negative")
+    if column not in atom_frame.columns:
+        raise KeyError(f"Atom Frame column not found: {column}")
+    if not isinstance(atom_frame.index, pd.MultiIndex) or atom_frame.index.nlevels != 2:
+        raise ValueError("Atom Frame must use a two-level (Name, atom_index) MultiIndex")
+    if atom_frame.index.names[1] != "atom_index":
+        raise ValueError("Atom Frame second index level must be named 'atom_index'")
+
+    names = (
+        atom_frame["Name"].astype(str)
+        if "Name" in atom_frame.columns
+        else (
+            atom_frame["calculation_name"].astype(str)
+            if "calculation_name" in atom_frame.columns
+            else pd.Series(
+                atom_frame.index.get_level_values(0).astype(str),
+                index=atom_frame.index,
+            )
+        )
+    )
+    indices = pd.to_numeric(
+        atom_frame["atom_index"]
+        if "atom_index" in atom_frame.columns
+        else atom_frame.index.get_level_values(1),
+        errors="raise",
+    )
+    working = pd.DataFrame(
+        {
+            "Name": names.to_numpy(),
+            "atom_index": np.asarray(indices),
+            column: atom_frame[column].to_numpy(),
+        }
+    )
+    ordered_names = list(dict.fromkeys(working["Name"].tolist()))
+    if name is not None:
+        requested_name = str(name)
+        if requested_name not in ordered_names:
+            raise KeyError(f"Calculation not found in Atom Frame: {requested_name}")
+        ordered_names = [requested_name]
+        working = working.loc[working["Name"].eq(requested_name)]
+    matches = working.loc[working["atom_index"].eq(selected_index), ["Name", column]]
+    if matches["Name"].duplicated().any():
+        duplicates = sorted(matches.loc[matches["Name"].duplicated(False), "Name"].unique())
+        raise ValueError(f"Atom Frame has duplicate selected atom identities: {duplicates}")
+    target_column = output_column or f"atom_{selected_index}_{column}"
+    if target_column == "Name":
+        raise ValueError("output_column cannot be 'Name'")
+    result = pd.DataFrame({"Name": ordered_names}).merge(
+        matches.rename(columns={column: target_column}),
+        on="Name",
+        how="left",
+        validate="one_to_one",
+    )
+    if require_all and result[target_column].isna().any():
+        missing = result.loc[result[target_column].isna(), "Name"].tolist()
+        raise ValueError(
+            f"Atom index {selected_index} or {column!r} is missing for calculations: {missing}"
+        )
+    return result
 
 
 def gas_reference_element_statistics(
@@ -555,18 +630,6 @@ def _row_atoms(row: pd.Series | None, structure_column: str) -> Atoms | None:
 
 def _is_atoms(value: object) -> bool:
     return value.__class__.__name__ == "Atoms"
-
-
-def _path_or_none(value: object) -> Path | None:
-    if value is None:
-        return None
-    try:
-        if pd.isna(value):
-            return None
-    except (TypeError, ValueError):
-        pass
-    text = str(value)
-    return Path(text) if text else None
 
 
 def _as_array(value: object) -> np.ndarray | None:

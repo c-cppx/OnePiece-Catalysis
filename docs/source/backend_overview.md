@@ -23,7 +23,7 @@ normalization, references, descriptors, filters, workflows
 managed OnePiece dataset: table + sidecars + manifest + provenance
         |
         v
-Streamlit UI, QA audit, RO-Crate export, further Python analysis
+DataFrame graph workbench, QA audit, RO-Crate export, further Python analysis
 ```
 
 OnePiece does not replace ASE. ASE remains the natural object model for atomic

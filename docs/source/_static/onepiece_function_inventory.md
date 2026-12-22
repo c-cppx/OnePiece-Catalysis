@@ -91,7 +91,8 @@ Generated from `src/onepiece/**/*.py` using Python AST parsing.
 - `method` `CoordinationEnvironment.generalized_coordination_numbers`
 - `function` `coordination_environment`
 - `private_function` `_coerce_coordination_environment`
-- `function` `infer_atomic_layers`
+- `function` `numberofclusters`
+- `function` `centeroflayer`
 - `function` `identify_surface_atom_indices`
 - `function` `slab_thickness`
 - `function` `vacuum_thickness`

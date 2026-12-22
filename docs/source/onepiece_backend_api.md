@@ -113,6 +113,18 @@ This is intentionally close to AiiDA-style provenance thinking, but scoped to
 post-processing workflows: the operation that created a derived column should be
 recoverable from the saved project or manifest.
 
+Thermochemistry-aware workflows should create `free_energy_expression` as the
+canonical symbolic free-energy column. The backend operation is:
+
+```python
+{"kind": "derive_free_energy_expressions", "energy_column": "E"}
+```
+
+The operation adds `free_energy_expression`, `free_energy_source_column`, and
+`free_energy_missing_terms`. `derive_gibbs_free_energy` also creates
+`free_energy_expression` by default, so downstream phase diagrams can substitute
+`T` and elemental chemical potentials such as `mu_Cu` or `mu_O`.
+
 ## Query and Controlroom Filtering
 
 These functions define how the active dataset is filtered.
@@ -268,7 +280,7 @@ enriched = enrich_electronic_summaries(base, workers=12)
 ## Project Persistence
 
 Project files should be backend-native so that the saved meaning of a project is
-not tied to Streamlit internals.
+not tied to UI widget internals.
 
 - `onepiece.build_project_payload(state, source_rows, active_rows, control_state)`
 - `onepiece.restore_project_payload(state, payload)`

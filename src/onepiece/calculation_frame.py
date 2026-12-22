@@ -8,6 +8,7 @@ import pandas as pd
 from onepiece.adsorption import assign_surface_references
 from onepiece.atom_tables import ensure_structure_columns
 from onepiece.classification import add_file_status_columns, add_workflow_classification
+from onepiece.provenance import dataframe_operation_metadata
 from onepiece.workflow_config import ProjectWorkflowConfig
 
 
@@ -38,7 +39,6 @@ class CalculationFrame:
                 self.dataframe,
                 preferred_structure_column=self.config.structure_column,
                 fallback_columns=self.config.structure_fallback_columns,
-                path_column=self.config.contcar_path_column,
             ),
         )
 
@@ -86,6 +86,11 @@ class CalculationFrame:
     def _with_step(self, step: str, dataframe: pd.DataFrame) -> CalculationFrame:
         added_columns = [column for column in dataframe.columns if column not in self.dataframe.columns]
         removed_columns = [column for column in self.dataframe.columns if column not in dataframe.columns]
+        metadata = dataframe_operation_metadata(
+            self.dataframe,
+            dataframe,
+            used_columns=_calculation_frame_used_columns(step, self.config),
+        )
         self.audit_log.append(
             {
                 "step": step,
@@ -93,7 +98,25 @@ class CalculationFrame:
                 "rows_after": int(len(dataframe)),
                 "added_columns": added_columns,
                 "removed_columns": removed_columns,
+                **metadata,
             }
         )
         self.dataframe = dataframe
         return self
+
+
+def _calculation_frame_used_columns(step: str, config: ProjectWorkflowConfig) -> list[str]:
+    if step == "ensure_structures":
+        return [
+            config.structure_column,
+            *config.structure_fallback_columns,
+        ]
+    if step == "classify_records":
+        return ["Name", "Path", "Formula", "E", "fmax", config.structure_column]
+    if step == "assign_surface_references":
+        return ["Name", "Path", "Formula", "E", config.structure_column]
+    if step == "clean_phase_candidates":
+        return ["Name", "Path", "Formula", "E", "fmax", config.structure_column]
+    if step == "add_file_status":
+        return [config.calculation_path_column]
+    return []

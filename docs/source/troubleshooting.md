@@ -35,7 +35,7 @@ onepiece-studio doctor
 Then launch:
 
 ```bash
-onepiece-studio tutorial
+onepiece-studio workbench
 ```
 
 ## Before Crawling Your Own Folders

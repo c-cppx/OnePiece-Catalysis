@@ -9,6 +9,18 @@ The project follows a simple, research-software-oriented changelog style:
 - `Fixed` for bug fixes and scientific correctness corrections
 - `Docs` for user-facing documentation and release-process improvements
 
+## Unreleased
+
+### Changed
+
+- Marked the current Streamlit UI as deprecated and maintenance-only while the
+  next OnePiece Studio UI is rebuilt around backend service contracts.
+- Removed tracked documentation build byproducts from the repository tree.
+
+### Docs
+
+- Added a UI vNext rebuild plan and linked it from the product-design docs.
+
 ## [1.0.1] - 2026-06-21
 
 ### Changed

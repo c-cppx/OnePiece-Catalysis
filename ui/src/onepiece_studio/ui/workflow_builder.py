@@ -14,7 +14,7 @@ import pandas as pd
 
 from onepiece.workflows import WorkflowResult, apply_operations
 from onepiece.workflows import apply_operation as backend_apply_operation
-from onepiece_studio.state import WORKFLOW_OPERATIONS
+from onepiece_studio.state import AUDIT_LOG, WORKFLOW_OPERATIONS
 from onepiece_studio.ui.workflow_automation import render_notebook_automation
 from onepiece_studio.ui.workflow_session import (
     init_workflow_state,
@@ -172,14 +172,23 @@ def _render_pipeline(st: Any) -> None:
         st.info("No workflow operations yet.")
         return
 
+    audit_by_step = _audit_by_step(st.session_state.get(AUDIT_LOG, []))
     rows = []
     for index, operation in enumerate(operations):
+        audit = audit_by_step.get(index + 1, {})
         rows.append(
             {
                 "step": index + 1,
                 "enabled": operation.get("enabled", True),
                 "kind": operation.get("kind", ""),
                 "label": operation.get("label", ""),
+                "rows in": audit.get("input_row_count", audit.get("row_count_before", "")),
+                "filtered": audit.get("filtered_row_count", audit.get("removed_row_count", "")),
+                "rows left": audit.get("output_row_count", audit.get("row_count_after", "")),
+                "used columns": _compact_list(audit.get("used_columns", [])),
+                "added columns": _compact_list(audit.get("added_columns", [])),
+                "modified columns": _compact_list(audit.get("modified_columns", [])),
+                "filter reason": audit.get("row_filter_reason", ""),
                 "created_at": operation.get("created_at", ""),
             }
         )
@@ -210,6 +219,14 @@ def _render_pipeline(st: Any) -> None:
         file_name="onepiece_studio_workflow.json",
         mime="application/json",
     )
+
+    if audit_by_step:
+        st.download_button(
+            "Download workflow audit JSON",
+            pd.Series(st.session_state.get(AUDIT_LOG, [])).to_json(indent=2).encode("utf-8"),
+            file_name="onepiece_studio_workflow_audit.json",
+            mime="application/json",
+        )
 
 
 def _render_preview(st: Any, source: pd.DataFrame, active: pd.DataFrame) -> None:
@@ -242,3 +259,28 @@ def _render_preview(st: Any, source: pd.DataFrame, active: pd.DataFrame) -> None
 
 def _apply_operation(dataframe: pd.DataFrame, operation: dict[str, Any]) -> pd.DataFrame:
     return backend_apply_operation(dataframe, operation)
+
+
+def _audit_by_step(audit_log: list[dict[str, Any]] | Any) -> dict[int, dict[str, Any]]:
+    result: dict[int, dict[str, Any]] = {}
+    if not isinstance(audit_log, list):
+        return result
+    for position, activity in enumerate(audit_log, start=1):
+        if not isinstance(activity, dict):
+            continue
+        step = activity.get("step_index")
+        try:
+            step_index = int(step)
+        except (TypeError, ValueError):
+            step_index = position
+        result[step_index] = activity
+    return result
+
+
+def _compact_list(values: Any, *, limit: int = 5) -> str:
+    if not isinstance(values, list | tuple):
+        return str(values) if values else ""
+    text = [str(value) for value in values if str(value)]
+    if len(text) <= limit:
+        return ", ".join(text)
+    return ", ".join(text[:limit]) + f", +{len(text) - limit} more"

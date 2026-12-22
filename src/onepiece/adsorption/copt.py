@@ -126,8 +126,8 @@ def _parse_copt_metadata(row: pd.Series) -> pd.Series:
     if "copt" in lower_parts:
         idx = lower_parts.index("copt")
         surface_base = name_text.split("-copt-", 1)[0] if "-copt-" in name_text else ""
-        if not surface_base and idx > 0:
-            surface_base = parts[idx - 1]
+        if not surface_base:
+            surface_base = _surface_base_from_copt_parts(parts, idx)
         reaction = parts[idx + 1] if idx + 1 < len(parts) else ""
         path_id = parts[idx + 2] if idx + 2 < len(parts) else ""
         step = _safe_int(parts[idx + 3] if idx + 3 < len(parts) else None)
@@ -160,6 +160,21 @@ def _parse_copt_metadata(row: pd.Series) -> pd.Series:
             "copt_fixed_bond_lengths_A": fixed_lengths or None,
         }
     )
+
+
+def _surface_base_from_copt_parts(parts: list[str], copt_index: int) -> str:
+    source_parts = parts[:copt_index]
+    lowered = [part.lower() for part in source_parts]
+    if "calculations" in lowered:
+        source_parts = source_parts[lowered.index("calculations") + 1 :]
+        lowered = [part.lower() for part in source_parts]
+
+    for idx, part in enumerate(lowered):
+        if idx + 1 < len(lowered) and lowered[idx + 1] in {"slabs", "bulk", "cluster"}:
+            return "/".join(source_parts[idx:])
+        if part == "gasphases":
+            return "/".join(source_parts[idx:])
+    return "/".join(source_parts[-1:]) if source_parts else ""
 
 
 def _safe_int(value: object) -> int | None:

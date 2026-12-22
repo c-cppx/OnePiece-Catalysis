@@ -204,6 +204,11 @@ def read_dataset_path(path: Path, *, key: str = "df") -> pd.DataFrame:
     """
     if not path.exists():
         raise FileNotFoundError(path)
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        return ensure_name_index(pd.read_csv(path))
+    if suffix == ".tsv":
+        return ensure_name_index(pd.read_csv(path, sep="\t"))
     storage_format = detect_storage_format(path)
     if storage_format == "parquet" and (path.is_dir() or path.suffix.lower() in {".parquet", ".pq", ".json"}):
         frame, _manifest = load_dataset(path)

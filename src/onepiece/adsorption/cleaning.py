@@ -12,7 +12,7 @@ def assign_surface_reference_descendants(
     frame: pd.DataFrame,
     references: pd.DataFrame,
     *,
-    path_columns: Sequence[str] = ("relative_path", "Path"),
+    path_columns: Sequence[str] = ("Path",),
     mark_descendants_as_adsorbates: bool = True,
 ) -> pd.DataFrame:
     """Map rows inside a reference folder back to that clean surface key."""
@@ -43,7 +43,7 @@ def assign_surface_reference_descendants(
 def drop_nested_reference_candidates(
     candidates: pd.DataFrame,
     *,
-    path_columns: Sequence[str] = ("relative_path", "Path"),
+    path_columns: Sequence[str] = ("Path",),
 ) -> pd.DataFrame:
     """Keep only top-level reference candidates when references are nested."""
     for column in tuple(str(column) for column in path_columns):

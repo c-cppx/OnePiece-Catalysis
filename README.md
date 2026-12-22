@@ -4,13 +4,34 @@
 
 `OnePiece` is a scientific data backend for atomistic simulation datasets. It is built for
 ASE-centered workflows in catalysis, surface science, and computational materials chemistry.
-The companion UI, `onepiece-studio`, adds a local browser workbench for inspection, filtering,
-plotting, adsorption analysis, Gibbs-energy analysis, and dataset QA.
+The companion UI, `onepiece-studio`, adds a local DataFrame graph workbench for
+inspection, transformation, validation, and reproducible project persistence.
 
 This repository contains both distributions:
 
 - `onepiece`: backend package
-- `onepiece-studio`: Streamlit frontend package in [`ui/pyproject.toml`](ui/pyproject.toml)
+- `onepiece-studio`: local DataFrame workbench package in [`ui/pyproject.toml`](ui/pyproject.toml)
+
+Application projects such as publication analyses, generated notebooks, project
+reports, and local data workspaces live outside this repository. Keep them in a
+separate repository or project directory that depends on `onepiece`.
+
+## Core package and application projects
+
+The boundary is intentionally simple:
+
+- **OnePiece core** owns reusable calculation crawling, canonical DataFrame
+  columns, physical transformations, validation, provenance, storage, and
+  phase-diagram algorithms. A reusable operation should be callable from plain
+  Python and tested here.
+- **Application projects** own material-specific row selection, reference
+  values, scan ranges, plotting style, notebooks, reports, and generated
+  artifacts. They import OnePiece instead of copying its scientific logic.
+- **OnePiece Studio** is a local interface over the same backend operations. It
+  should not become a second scientific implementation.
+
+This keeps private calculation paths and project assumptions out of the package
+while making the scientific workflow reusable and reviewable.
 
 ## What it does
 
@@ -25,6 +46,10 @@ OnePiece is designed for datasets that contain structures plus calculation metad
 - DOSCAR / projected DOS parsing
 - HDF compatibility plus newer manifest + parquet storage
 - UI-driven workflows where the frontend issues commands and the backend performs DataFrame operations
+- strict V2 workflow declarations with versioned operation specifications and
+  fingerprint-validated materializations
+- backend-owned DataFrames with bounded table-window reads, schema-first
+  inspection, and lazily computed profiles
 
 ## Why this package exists
 
@@ -38,11 +63,7 @@ into a reusable backend:
 - compute energies, references, and thermodynamic corrections in a repeatable way
 - let the UI stay thin and use the backend as the real execution layer
 
-## Screenshots and examples
-
-### OnePiece Studio
-
-![OnePiece Studio screenshot](docs/source/_static/screenshots/visualize.png)
+## Scientific examples
 
 ### Catalysis-Hub style reaction-energy overview
 
@@ -50,7 +71,11 @@ into a reusable backend:
 
 ### Cu/Ga dataset example
 
-![Charge vs GCN](docs/source/_static/worked_examples/cuga/charge_vs_gcn.png)
+Average Ga charge is plotted against the Ga atomic percentage in each Cu-Ga
+surface-alloy structure. Each surface facet has its own color and legend entry;
+four isolated charge outliers are excluded from this overview.
+
+![Average Ga charge versus Ga percentage for Cu/Ga surface alloys, colored by hkl facet](docs/source/_static/worked_examples/cuga/ga_charge_vs_surface_ga_percent.png)
 
 ## Installation
 
@@ -70,8 +95,8 @@ pip install "onepiece[performance]"
 
 ### UI workbench
 
-The frontend package lives in this repository under [`ui/`](ui/).
-After publishing, install it with:
+The workbench package lives in this repository under [`ui/`](ui/). After
+publishing, install it with:
 
 ```bash
 pip install onepiece-studio
@@ -84,22 +109,48 @@ pip install -e .[dev,docs]
 pip install -e ./ui
 ```
 
+#### Plotly row-selection contract
+
+Every Plotly point, bar, or other mark that represents exactly one DataFrame
+row must retain that row's stable identity in Plotly `customdata`. Selecting
+the mark opens the materialized ASE `Atoms` structure from that row in the
+local ASE viewer. The frontend must use the shared Studio row-selection helper
+so Streamlit reruns do not launch duplicate viewers.
+
+Aggregate marks such as histogram bins, heatmap cells, and summary totals do
+not open ASE unless they can be resolved unambiguously to one source row. The
+UI must use a structure already stored in the DataFrame; it must not reopen a
+calculation folder from `Path` to satisfy a plot click.
+
 ## Quick start
 
-### 1. Just launch it
+### 1. Launch the DataFrame workbench
 
 ```bash
 onepiece-studio
 ```
 
-This opens a welcome page where you can explore the bundled tutorial
-dataset, open one of your own HDF/parquet datasets, or reopen a recent
-file. `onepiece-studio tutorial` jumps straight into the tutorial dataset.
-
-### 2. Open an existing HDF database
+Open a V2 or migratable workspace at launch when desired:
 
 ```bash
-onepiece-studio hdf "/path/to/database.hdf" --key df --title "Local Database"
+onepiece-studio v2 /path/to/project.onepiece-v2.json
+```
+
+DataFrame states appear as nodes and transformations appear as editable edges.
+Preview an edge before applying it to materialize the resulting DataFrame node.
+The UI keeps workflow declarations and view state separate from backend-owned
+DataFrames: selecting a node loads its schema first and fetches only the visible
+table window.
+
+Use **File → Crawl folder…** to crawl one or several calculation roots. Results
+can remain separate root nodes or be merged after prefixing each calculation
+name with its source-folder name. The crawl runs outside the Tk event loop,
+reports row progress, and can save the resulting root workspace directly.
+
+### 2. Open an existing Studio project
+
+```bash
+onepiece-studio v2 "/path/to/project.onepiece-v2.json"
 ```
 
 ### 3. Check whether an environment is complete
@@ -136,7 +187,7 @@ For a new student in a research group, the recommended first sequence is:
 ```bash
 onepiece-studio doctor
 onepiece-studio qa
-onepiece-studio tutorial
+onepiece-studio
 ```
 
 Then continue with the docs pages:
@@ -146,29 +197,46 @@ Then continue with the docs pages:
 - [Canonical DataFrame Schema](docs/source/dataframe_schema.md)
 - [From Notebook To FAIR Dataset](docs/source/from_notebook_to_fair_dataset.md)
 
-## Backend example
+## DataFrame-first backend workflow
+
+Use the raw calculation tree to create a self-contained evaluation HDF once.
+Then load, validate, transform, and plot the materialized DataFrame. Downstream
+analysis must not reopen `OUTCAR`, `CHGCAR`, `DOSCAR`, trajectory, or other raw
+files through the stored `Path` column; that column is provenance only.
 
 ```python
 from pathlib import Path
 
-import pandas as pd
+from onepiece import crawl_roots_to_evaluation_hdf, read_evaluation_hdf
 
-from onepiece import add_adsorption_energies, assign_surface_references, crawl_root_to_hdf
-
-output = crawl_root_to_hdf(
-    root=Path("calculations"),
-    output_hdf=Path("created_frame.hdf"),
-    calc_file="final.traj",
-    include_chgcar=True,
-    include_doscar=True,
-    include_bader=True,
-    include_frequencies=True,
+evaluation_hdf = crawl_roots_to_evaluation_hdf(
+    {"screening": Path("calculations/screening")},
+    Path("data/screening_evaluation.hdf"),
+    read_electronic_files=True,
 )
 
-frame = pd.read_hdf(output, key="df")
-frame = assign_surface_references(frame)
-frame = add_adsorption_energies(frame)
+frame = read_evaluation_hdf(
+    evaluation_hdf,
+    capabilities=("base", "structures", "file_status"),
+)
+
+# All later selection, evaluation, and plotting uses frame/HDF columns only.
+plot_frame = frame.loc[frame["evaluation_status"].eq("included")].copy()
 ```
+
+The HDF also stores a crawl audit and manifest so excluded folders and crawl
+settings remain inspectable. See [Crawling To HDF](docs/source/crawl_to_hdf_backend.md)
+and the [Phase-Diagram Workflow](docs/source/phase_diagram_workflow.md).
+
+### Slab layer counting
+
+The default `structures.layer_count` operation first checks calculation labels
+such as `2x2x4` or `o_3x3x4`. It accepts the final dimension as the slab layer
+count only when the full dimension product equals both the materialized
+`natoms` value and the ASE structure length. Missing, ambiguous, or inconsistent
+labels fall back to the geometry-based KneeLocator/KMeans calculation. This
+keeps the common case inexpensive without weakening validation of exceptional
+rows.
 
 ## Scientific model
 
@@ -325,21 +393,22 @@ validate, document, and test.
 ## Repository layout
 
 ```text
-PFUI/
+OnePiece/
 ├── pyproject.toml            # onepiece backend package
 ├── ui/pyproject.toml         # onepiece-studio frontend package
 ├── src/onepiece/             # backend code
 ├── ui/src/onepiece_studio/   # frontend code
 ├── tests/                    # package tests
-├── docs/                     # Sphinx documentation and reports
-└── notebooks/                # worked examples and analysis notebooks
+├── docs/                     # Sphinx documentation
+├── examples/                 # small package-facing examples
+└── scripts/                  # package maintenance scripts
 ```
 
 ## Package architecture
 
 ```mermaid
 flowchart TB
-    UI["onepiece-studio<br/>Streamlit UI"] --> API["onepiece backend functions"]
+    UI["onepiece-studio<br/>DataFrame graph workbench"] --> API["onepiece backend functions"]
     API --> SRC["sources<br/>HDF, crawl, storage, compatibility"]
     API --> ADS["adsorption / thermo / references"]
     API --> VASP["vasp readers<br/>CHGCAR, DOSCAR, ACF.dat"]

@@ -92,6 +92,64 @@ def test_classification_prioritizes_gas_before_adsorbate_detection() -> None:
     assert result["workflow_facet"].tolist()[1] == "111"
 
 
+def test_classification_normalizes_hkl_variant_facets() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["Cu-slabs-211_hk-clean-3x3x4", "Cu-slabs-211_hk-Ga-surface-3x3x4-1"],
+            "Path": [
+                "/calc/Cu/slabs/211_hk/clean/3x3x4",
+                "/calc/Cu/slabs/211_hk/Ga-surface/3x3x4/1",
+            ],
+            "Cu": [36, 35],
+            "Ga": [0, 1],
+        }
+    )
+
+    result = add_workflow_classification(frame)
+
+    assert result["record_kind"].tolist() == ["surface", "surface"]
+    assert result["workflow_facet"].tolist() == ["211", "211"]
+
+
+def test_classification_distinguishes_cluster_bulk_and_symmetric_slabs() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["cluster-site-called-bulk", "bulk", "symmetric-slab"],
+            "Path": [
+                "/calc/Cu/cluster/147/nonpolarized/bulk/Ga",
+                "/calc/Cu/bulk/fcc",
+                "/calc/Ni3Ga/symmetricslab/100/clean",
+            ],
+        }
+    )
+
+    result = add_workflow_classification(frame)
+
+    assert result["record_kind"].tolist() == ["cluster", "bulk", "surface"]
+
+
+def test_classification_uses_configured_systems_or_generic_composition() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["configured-oxide", "generic-mixed"],
+            "Path": ["/calc/oxide", "/calc/mixed"],
+            "Al": [2, 0],
+            "Mn": [0, 1],
+            "V": [0, 1],
+            "O": [3, 4],
+        }
+    )
+
+    configured = add_workflow_classification(
+        frame.iloc[[0]],
+        config=ProjectWorkflowConfig(systems=("Al2O3",)),
+    )
+    generic = add_workflow_classification(frame.iloc[[1]])
+
+    assert configured["workflow_system"].tolist() == ["Al2O3"]
+    assert generic["workflow_system"].tolist() == ["Mn+V+O"]
+
+
 def test_calculation_frame_chains_structure_recovery_and_file_status(tmp_path: Path) -> None:
     calc_dir = tmp_path / "Cu" / "slabs" / "111" / "clean"
     calc_dir.mkdir(parents=True)
@@ -103,7 +161,7 @@ def test_calculation_frame_chains_structure_recovery_and_file_status(tmp_path: P
         {
             "Name": ["Cu-slabs-111-clean"],
             "Path": [str(calc_dir)],
-            "contcar_path": [str(contcar)],
+            "struc": [atoms],
             "Cu": [2],
         }
     )

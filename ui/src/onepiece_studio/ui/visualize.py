@@ -6,7 +6,12 @@ import numpy as np
 import pandas as pd
 
 from onepiece_studio.schema import safe_unique_count
-from onepiece_studio.ui.row_actions import render_action_grid, selected_row_summary
+from onepiece_studio.state import AUDIT_LOG
+from onepiece_studio.ui.row_actions import (
+    open_selected_plot_atoms,
+    render_action_grid,
+    selected_row_summary,
+)
 
 
 def render_visualizations(st: Any, dataframe: pd.DataFrame) -> None:
@@ -56,6 +61,7 @@ def render_visualizations(st: Any, dataframe: pd.DataFrame) -> None:
             import plotly.express as px
 
             chart_data = dataframe.replace([np.inf, -np.inf], np.nan).dropna(subset=[x, y]).copy()
+            _render_plot_provenance(st, dataframe, chart_data, [x, y, color])
             chart_data["__onepiece_studio_index"] = chart_data.index.astype(str)
             fig = px.scatter(
                 chart_data,
@@ -99,6 +105,7 @@ def render_visualizations(st: Any, dataframe: pd.DataFrame) -> None:
             import plotly.express as px
 
             chart_data = dataframe.replace([np.inf, -np.inf], np.nan).dropna(subset=[column])
+            _render_plot_provenance(st, dataframe, chart_data, [column])
             fig = px.histogram(
                 chart_data,
                 x=column,
@@ -120,13 +127,89 @@ def render_visualizations(st: Any, dataframe: pd.DataFrame) -> None:
             st.bar_chart(dataframe[column].value_counts().sort_index(), width="stretch")
 
 
+def _render_plot_provenance(
+    st: Any,
+    input_frame: pd.DataFrame,
+    plot_frame: pd.DataFrame,
+    columns: list[str],
+) -> None:
+    accounting = _plot_row_accounting(input_frame, plot_frame)
+    metrics = st.columns(3, gap="small")
+    metrics[0].metric("Rows given to plot", f"{accounting['input_rows']:,}")
+    metrics[1].metric("Rows filtered by plot", f"{accounting['filtered_rows']:,}")
+    metrics[2].metric("Rows plotted", f"{accounting['output_rows']:,}")
+
+    lineage = _column_lineage(columns, st.session_state.get(AUDIT_LOG, []))
+    if lineage:
+        st.caption("Workflow provenance for selected plot columns")
+        st.dataframe(pd.DataFrame(lineage), hide_index=True, width="stretch")
+
+
+def _plot_row_accounting(input_frame: pd.DataFrame, plot_frame: pd.DataFrame) -> dict[str, int]:
+    input_rows = int(len(input_frame))
+    output_rows = int(len(plot_frame))
+    return {
+        "input_rows": input_rows,
+        "filtered_rows": max(input_rows - output_rows, 0),
+        "output_rows": output_rows,
+    }
+
+
+def _column_lineage(columns: list[str], audit_log: Any) -> list[dict[str, Any]]:
+    if not isinstance(audit_log, list):
+        return []
+    selected = [column for column in columns if column and column != "None"]
+    rows: list[dict[str, Any]] = []
+    for column in selected:
+        producer = _latest_column_activity(column, audit_log)
+        if not producer:
+            continue
+        rows.append(
+            {
+                "column": column,
+                "step": producer.get("step_index", ""),
+                "operation": producer.get("label") or producer.get("kind", ""),
+                "rows in": producer.get("input_row_count", producer.get("row_count_before", "")),
+                "filtered": producer.get("filtered_row_count", producer.get("removed_row_count", "")),
+                "rows left": producer.get("output_row_count", producer.get("row_count_after", "")),
+                "used columns": _compact_list(producer.get("used_columns", [])),
+            }
+        )
+    return rows
+
+
+def _latest_column_activity(column: str, audit_log: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for activity in reversed(audit_log):
+        if not isinstance(activity, dict):
+            continue
+        added = activity.get("added_columns", [])
+        modified = activity.get("modified_columns", [])
+        if column in added or column in modified:
+            return activity
+    return None
+
+
+def _compact_list(values: Any, *, limit: int = 5) -> str:
+    if not isinstance(values, list | tuple):
+        return str(values) if values else ""
+    text = [str(value) for value in values if str(value)]
+    if len(text) <= limit:
+        return ", ".join(text)
+    return ", ".join(text[:limit]) + f", +{len(text) - limit} more"
+
+
 def _render_plot_selection_actions(
     st: Any,
     event: Any,
     chart_data: pd.DataFrame,
     dataframe: pd.DataFrame,
 ) -> None:
-    selected_index = _selected_plot_index(event)
+    selected_index = open_selected_plot_atoms(
+        st,
+        event,
+        dataframe,
+        key_prefix="visualize_scatter",
+    )
     if selected_index is None:
         st.caption("Click a scatter point to inspect, exclude, mark review, or open it in ASE.")
         return
@@ -150,28 +233,6 @@ def _render_plot_selection_actions(
         reference_label="Mark reference",
         open_label="Open ASE viewer",
     )
-
-
-def _selected_plot_index(event: Any) -> int | str | None:
-    selection = getattr(event, "selection", None)
-    if selection is None and isinstance(event, dict):
-        selection = event.get("selection")
-    points = getattr(selection, "points", None)
-    if points is None and isinstance(selection, dict):
-        points = selection.get("points")
-    if not points:
-        return None
-    point = points[0]
-    customdata = getattr(point, "customdata", None)
-    if customdata is None and isinstance(point, dict):
-        customdata = point.get("customdata")
-    if not customdata:
-        return None
-    raw = customdata[0]
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return raw
 
 
 def _categorical_columns(

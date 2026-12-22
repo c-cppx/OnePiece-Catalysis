@@ -16,6 +16,7 @@ The backend currently supports:
 - estimating atom-resolved charges using `POTCAR` or `OUTCAR` valence data
 - converting CHGCAR into labeled `xarray.Dataset` objects
 - reading `DOSCAR`
+- reading legacy `DOS0`/`DOS1`-style projected DOS files
 - integrating total DOS over an energy window
 - integrating site-projected DOS over an energy window
 - converting DOSCAR and PDOS into labeled `xarray.Dataset` objects
@@ -33,6 +34,7 @@ Relevant public functions include:
 - `onepiece.chgcar_planar_average(...)`
 - `onepiece.chgcar_line_profile(...)`
 - `onepiece.read_doscar(...)`
+- `onepiece.vasp.read_legacy_dos_files(...)`
 - `onepiece.integrate_total_dos(...)`
 - `onepiece.integrate_projected_dos(...)`
 - `onepiece.add_projected_dos_descriptors(...)`
@@ -147,6 +149,27 @@ occupied_states = integrate_total_dos(doscar, energy_window=(-2.0, 0.0))
 The reader shifts energies to the Fermi level by default, so windows like
 `(-2.0, 0.0)` naturally mean "occupied states up to `E_F`".
 
+Some older local calculations do not keep a `DOSCAR`, but do keep a compact
+legacy set:
+
+- `DOS0`: total DOS
+- `DOS1`, `DOS2`, ...: atom-projected DOS, one file per atom
+
+Use the legacy reader for those folders:
+
+```python
+from ase.io import read
+from onepiece.vasp import read_legacy_dos_files
+
+atoms = read("/path/to/calc/CONTCAR")
+dos = read_legacy_dos_files("/path/to/calc", atoms=atoms)
+```
+
+The legacy files are normally already Fermi-aligned by the script that wrote
+them. Spin-down columns are stored as negative values for plotting, and
+OnePiece converts them back to positive DOS internally so `spin="sum"` behaves
+like the normal DOSCAR path.
+
 ## Site-Projected DOS
 
 Projected DOS can be integrated by atom selection and orbital selection:
@@ -210,5 +233,5 @@ only collects parameters and visualizes the result.
 For the chemistry-facing plotting layer that now sits on top of these
 descriptors, see:
 
-- [Recommended Analysis Views](recommended_analysis_views.md)
+- [DataFrame Graph Workbench](node_workbench_design.md)
 - [Xarray For VASP Grids And DOS](xarray_vasp.md)

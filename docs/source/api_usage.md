@@ -14,23 +14,18 @@ The package installs one primary command:
 onepiece-studio
 ```
 
-Available entry points:
-
-### Demo
-
-```bash
-onepiece-studio demo
-```
-
-Starts the local demonstration UI.
-
-### HDF
+This launches the supported V2 DataFrame workflow tracer. The explicit
+equivalent is:
 
 ```bash
-onepiece-studio hdf "/path/to/database.hdf" --key df --title "Local Database"
+onepiece-studio v2
 ```
 
-Starts the UI on a local pandas HDF file.
+### Open a Studio project
+
+```bash
+onepiece-studio v2 "/path/to/project.onepiece-v2.json"
+```
 
 ### QA
 
@@ -94,6 +89,7 @@ result = apply_operations(
     frame,
     [
         {"kind": "derive_adsorption_columns"},
+        {"kind": "derive_free_energy_expressions", "energy_column": "E"},
         {"kind": "derive_structure_descriptors"},
     ],
 )
@@ -238,61 +234,36 @@ base = crawl_root_to_frame(
 enriched = enrich_electronic_summaries(base, workers=8)
 ```
 
-## Python UI Usage
-
-The frontend package lives in `onepiece_studio`.
-
-### Existing DataFrame
+## Python Studio Usage
 
 ```python
-import pandas as pd
+import tkinter as tk
 
-from onepiece_studio import DataFrameSource, OnePieceStudioConfig
-from onepiece_studio.ui.streamlit_app import run_app
+from onepiece_studio.dataframe_workbench_v2 import DataFrameWorkbenchV2
 
-df = pd.DataFrame(
-    {
-        "id": ["mp-1", "mp-2"],
-        "formula": ["Fe2O3", "TiO2"],
-        "energy_ev": [-12.4, -8.2],
-    }
-)
-
-source = DataFrameSource(df, name="materials")
-config = OnePieceStudioConfig(primary_key="id")
-run_app(source, config)
+root = tk.Tk()
+DataFrameWorkbenchV2(root, path="/path/to/project.onepiece-v2.json")
+root.mainloop()
 ```
 
-### HDF File
+The reusable V2 transformation API is independent of Tk:
 
 ```python
-from onepiece_studio import HDFSource, OnePieceStudioConfig
-from onepiece_studio.ui.streamlit_app import run_app
-
-source = HDFSource("/path/to/database.hdf", key="df")
-config = OnePieceStudioConfig(
-    title="Local Database",
-    primary_key="Name",
-    structure_columns=["struc", "CONTCAR"],
-    metric_columns=["E", "fmax"],
+from onepiece.workbench_v2 import (
+    DataFrameEdge,
+    DataFrameExecutor,
+    onepiece_operation_registry,
 )
 
-run_app(source, config)
-```
-
-### OnePiece-Like Object
-
-Objects with one of these interfaces can be wrapped:
-
-- `to_dataframe()`
-- `.dataframe`
-- `.df`
-
-```python
-from onepiece_studio import OnePieceSource, OnePieceStudioConfig
-from onepiece_studio.ui.streamlit_app import run_app
-
-source = OnePieceSource(onepiece_database, name="analysis subset")
-config = OnePieceStudioConfig(title="OnePiece-backed Database", primary_key="Name")
-run_app(source, config)
+executor = DataFrameExecutor(onepiece_operation_registry())
+executor.set_root("source", frame)
+result = executor.execute_edge(
+    DataFrameEdge(
+        id="calculate_c",
+        source_nodes=("source",),
+        target_node="with_c",
+        operation_id="columns.calculate",
+        parameters={"expressions": {"C": "A + B"}},
+    )
+)
 ```

@@ -56,12 +56,41 @@ from onepiece.adsorption import (
     assign_references_before_merge,
 )
 from onepiece.ase_analysis import (
+    D3plot,
+    centeroflayer,
+    get_GCN,
+    numberofclusters,
     plot_row_metric_3d,
     plot_structure_value_3d,
     save_dataframe_metric_plots_3d,
 )
-from onepiece.dftdataframe_import import crawl_root_to_frame
+from onepiece.dftdataframe_import import (
+    crawl_root_to_frame,
+    crawl_roots_to_evaluation_hdf,
+    enrich_crawled_frame,
+    inventory_root_to_frame,
+)
+from onepiece.evaluation import read_evaluation_hdf, validate_evaluation_frame
 from onepiece.ir import plot_adsorption_energy_vs_frequency
+from onepiece.phase_adsorption import (
+    PhaseAdsorptionScreenConfig,
+    PhaseAdsorptionScreenResult,
+    build_phase_adsorption_screen,
+)
+from onepiece.phase_diagrams import (
+    SurfaceAlloyComparabilityRules,
+    filter_comparable_surface_alloy_rows,
+    prepare_multiphase_context_table,
+    prepare_phase_candidate_plot_table,
+    prepare_phase_field_plot_table,
+    prepare_phase_transition_plot_table,
+    prepare_plot_dataframe_for_latex,
+    surface_alloy_comparability_rules_for_preset,
+    surface_oxide_reference_candidates_from_frame,
+    validate_comparable_surface_alloy_rows,
+    write_latex_dataframe_table,
+    write_multiphase_context_latex_table,
+)
 from onepiece.provenance import (
     ReferenceScheme,
     build_dataset_provenance,
@@ -73,9 +102,13 @@ from onepiece.qa import bundled_catalysis_hub_dataset
 from onepiece.sources import read_dataset_path, read_hdf_path
 from onepiece.storage import load_dataset, save_dataset
 from onepiece.thermo import (
+    add_adsorption_free_energy,
+    add_gas_free_energy,
     add_gibbs_free_energy,
+    add_symbolic_gibbs_free_energy,
     adsorbate_free_energy,
     gas_free_energy,
+    filter_gas_phases,
     oxygen_reference_from_h2o_h2,
 )
 from onepiece.vasp import (
@@ -87,10 +120,18 @@ __all__ = [
     # Load data
     "bundled_catalysis_hub_dataset",
     "crawl_root_to_frame",
+    "crawl_roots_to_evaluation_hdf",
+    "enrich_crawled_frame",
+    "inventory_root_to_frame",
     "load_dataset",
     "read_dataset_path",
+    "read_evaluation_hdf",
     "read_hdf_path",
     "save_dataset",
+    "surface_oxide_reference_candidates_from_frame",
+    "surface_alloy_comparability_rules_for_preset",
+    "validate_evaluation_frame",
+    "validate_comparable_surface_alloy_rows",
     # FAIR/provenance
     "ReferenceScheme",
     "build_dataset_provenance",
@@ -104,15 +145,31 @@ __all__ = [
     "adsorption_view",
     "assign_references_before_merge",
     # Thermochemistry
+    "add_adsorption_free_energy",
+    "add_gas_free_energy",
     "add_gibbs_free_energy",
     "adsorbate_free_energy",
     "gas_free_energy",
+    "filter_gas_phases",
     "oxygen_reference_from_h2o_h2",
     # Plotting
+    "D3plot",
+    "centeroflayer",
+    "get_GCN",
+    "numberofclusters",
     "plot_adsorption_energy_vs_frequency",
     "plot_row_metric_3d",
     "plot_structure_value_3d",
+    "prepare_multiphase_context_table",
+    "prepare_phase_candidate_plot_table",
+    "prepare_phase_field_plot_table",
+    "prepare_phase_transition_plot_table",
+    "prepare_plot_dataframe_for_latex",
     "save_dataframe_metric_plots_3d",
+    "filter_comparable_surface_alloy_rows",
+    "SurfaceAlloyComparabilityRules",
+    "write_latex_dataframe_table",
+    "write_multiphase_context_latex_table",
     # Electronic descriptors
     "add_atomic_magnetic_moment_descriptors",
     "add_atomic_reference_difference_descriptors",
@@ -156,9 +213,10 @@ _DEPRECATED_ALIASES = {
             "detect_adsorbate_dissociation",
             "detect_overlapping_atoms",
             "detect_unphysical_bonds",
+            "fixed_atom_indices",
+            "fixed_atom_summary",
             "generalized_coordination_numbers",
             "identify_surface_atom_indices",
-            "infer_atomic_layers",
             "map_atoms_by_species_and_position",
             "nearest_neighbor_distances",
             "reaction_path_geometry_summary",

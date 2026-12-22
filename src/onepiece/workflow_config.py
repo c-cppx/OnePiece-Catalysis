@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from onepiece.adsorption.formulas import DEFAULT_REFERENCE_DESCENDANT_MARKERS
 
@@ -26,10 +27,9 @@ class ProjectWorkflowConfig:
     facets: tuple[str, ...] = ()
     structure_column: str = "CONTCAR"
     structure_fallback_columns: tuple[str, ...] = ("struc", "structure", "atoms")
-    contcar_path_column: str = "contcar_path"
-    acf_path_column: str = "acf_path"
+    acf_path_column: str = ""
     calculation_path_column: str = "Path"
-    reference_path_columns: tuple[str, ...] = ("relative_path", "Path")
+    reference_path_columns: tuple[str, ...] = ("Path",)
     reference_descendant_markers: tuple[str, ...] = DEFAULT_REFERENCE_DESCENDANT_MARKERS
     exclude_reference_name_substrings: tuple[str, ...] = ()
     exclude_reference_name_patterns: tuple[str, ...] = ()
@@ -54,10 +54,9 @@ class ProjectWorkflowConfig:
             structure_fallback_columns=_tuple(
                 values.get("structure_fallback_columns", ("struc", "structure", "atoms"))
             ),
-            contcar_path_column=str(values.get("contcar_path_column", "contcar_path")),
-            acf_path_column=str(values.get("acf_path_column", "acf_path")),
+            acf_path_column=str(values.get("acf_path_column", "")),
             calculation_path_column=str(values.get("calculation_path_column", "Path")),
-            reference_path_columns=_tuple(values.get("reference_path_columns", ("relative_path", "Path"))),
+            reference_path_columns=_tuple(values.get("reference_path_columns", ("Path",))),
             reference_descendant_markers=_tuple(
                 values.get("reference_descendant_markers", DEFAULT_REFERENCE_DESCENDANT_MARKERS)
             ),
@@ -113,7 +112,6 @@ class ProjectWorkflowConfig:
             "facets": list(self.facets),
             "structure_column": self.structure_column,
             "structure_fallback_columns": list(self.structure_fallback_columns),
-            "contcar_path_column": self.contcar_path_column,
             "acf_path_column": self.acf_path_column,
             "calculation_path_column": self.calculation_path_column,
             "reference_path_columns": list(self.reference_path_columns),

@@ -14,6 +14,9 @@ for a OnePiece-compatible catalytic dataset.
 | `Name` | yes | Stable row label for a calculation, structure, gas reference, surface, adsorbate, or pathway image. |
 | `source_hdf` | recommended | Source file that produced the row. |
 | `source_row` | recommended | Row identifier inside the source file. |
+| `crawl_label` | recommended | Short label for the crawl root or source batch. |
+| `evaluation_status` | recommended | HDF evaluation status, usually `included` for rows in the `df` key. |
+| `evaluation_filter_reasons` | recommended | Semicolon-separated curation reasons for evaluation rows; empty for included rows. |
 | `dataset` | recommended | Short source dataset name. |
 | `dataset_label` | recommended | Human-readable source label. |
 
@@ -29,7 +32,7 @@ state, provenance, and row review.
 | `CONTCAR` | optional | ASE `Atoms` object read from a VASP `CONTCAR`. |
 | `structure` | optional | Alternative ASE `Atoms` object column. |
 | `atoms` | optional | Alternative ASE `Atoms` object column. |
-| `Path` | recommended | Calculation folder or source path. |
+| `Path` | recommended | Calculation folder or source path; provenance only in evaluation HDFs. |
 
 The backend searches structure columns in this order in several helper
 functions:
@@ -54,10 +57,21 @@ For new datasets, prefer `struc`.
 | `S_trans` | optional | Gas translational entropy in eV/K. |
 | `S_rot` | optional | Gas rotational entropy in eV/K. |
 | `S_vib` | optional | Vibrational entropy in eV/K. |
+| `free_energy_expression` | recommended | SymPy object for the row free energy, conventionally `G_i(T) - sum(n_element * mu_element)`. |
+| `free_energy_source_column` | derived | Energy column used to build `free_energy_expression`, normally `E` or `G`. |
+| `free_energy_missing_terms` | derived | Semicolon-separated thermal terms missing from the symbolic expression. Empty means no expected term was missing. |
 
 `add_gibbs_free_energy(...)` uses gas-phase rows differently from surface and
 adsorbate rows. Gas rows use translational, rotational, and vibrational terms.
 Surface and adsorbate rows use vibrational terms only.
+
+`add_free_energy_expressions(...)` in `onepiece.thermo` adds the canonical
+SymPy expression column to any compatible dataframe. When the expression is
+built from `E`, available thermal terms are kept symbolic in `T`; elemental
+composition is inferred from element-count columns, ASE structures, or
+`Formula`. Values are then obtained by substituting `T` and chemical potentials
+such as `mu_Cu`, `mu_Ga`, `mu_Zn`, and `mu_O`. Missing thermal terms are not
+invented; they are listed in `free_energy_missing_terms`.
 
 ## Chemistry Labels
 
@@ -102,23 +116,30 @@ These columns are not fully reusable without reference-scheme metadata. For
 publication-grade datasets, store the `ReferenceScheme` in managed dataset
 provenance when calling `save_dataset(...)`.
 
-## VASP File Paths
+## Calculation files
 
-| Column | Required | Meaning |
-|---|---:|---|
-| `final_traj_path` | optional | Path to `final.traj`. |
-| `contcar_path` | optional | Path to `CONTCAR`. |
-| `outcar_path` | optional | Path to `OUTCAR`. |
-| `poscar_path` | optional | Path to `POSCAR`. |
-| `incar_path` | optional | Path to `INCAR`. |
-| `kpoints_path` | optional | Path to `KPOINTS`. |
-| `potcar_path` | optional | Path to `POTCAR`. |
-| `chgcar_path` | optional | Path to `CHGCAR`. |
-| `doscar_path` | optional | Path to `DOSCAR`. |
-| `acf_path` | optional | Path to `ACF.dat`. |
+`Path` is the only calculation-location column. OnePiece does not materialize
+redundant `final_traj_path`, `outcar_path`, `kpoints_path`, `contcar_path`, or
+other per-file path aliases. The corresponding file is resolved from `Path`
+only while an explicitly requested crawl/enrichment operation is running.
+Evaluation workflows should read materialized columns such as `has_acf`,
+`has_chgcar`, `has_potcar`,
+`frequencies_cm1`, `highest_frequency_cm1`, `atomic_charges`,
+`integrated_electron_populations`, and DOS summary columns instead of reopening
+the folders named by `Path`.
 
-These columns let descriptor functions find heavy electronic-structure files
-without loading them into the dataframe.
+An evaluation HDF should contain keys named `df`, `crawl_audit`, and `manifest`.
+Use `read_evaluation_hdf(...)` to load the `df` key and
+`validate_evaluation_frame(...)` to report missing materialized columns for the
+capabilities a workflow needs.
+
+`read_evaluation_hdf(...)` requires a strict manifest contract by default. The
+manifest records `onepiece.evaluation_hdf.v1`, the dataframe key, row count,
+ordered columns, persisted pandas dtypes, available capabilities, and a SHA-256
+schema fingerprint. A mismatch fails before evaluation begins; OnePiece never
+tries to repair it from `Path`. For a deliberate one-time legacy migration,
+pass `require_contract=False`, then rewrite the file with
+`write_evaluation_hdf(...)` before using it in a reproducible workflow.
 
 ## Provenance Columns And Manifest Fields
 
@@ -167,4 +188,3 @@ adsorbate
 reference scheme in manifest provenance
 license and citation in manifest metadata
 ```
-

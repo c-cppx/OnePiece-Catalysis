@@ -22,6 +22,213 @@ from onepiece.adsorption.references import (
 from onepiece.thermo import add_gibbs_free_energy
 
 
+def calculate_adsorption_energy(
+    frame: pd.DataFrame,
+    elemental_energies: pd.DataFrame,
+    *,
+    total_energy_column: str,
+    output_column: str,
+    element_columns: Mapping[str, str],
+    elemental_energy_element_column: str,
+    elemental_energy_value_column: str,
+    reference_name_column: str | None,
+    reference_energy_column: str | None,
+    name_column: str | None,
+    reference_element_columns: Mapping[str, str] | None,
+) -> pd.DataFrame:
+    """Calculate final, total adsorption energies with aligned pandas tables.
+
+    Exactly one surface-reference mode must be declared.  A reference name is
+    resolved against ``frame`` and supplies both its energy and elemental
+    counts.  A materialized reference-energy column requires corresponding
+    materialized reference element-count columns.  No slab/surface difference,
+    chemical-potential, or other intermediate column is returned.
+    """
+
+    if bool(reference_name_column) == bool(reference_energy_column):
+        raise ValueError(
+            "Exactly one of reference_name_column or reference_energy_column is required."
+        )
+    if not element_columns:
+        raise ValueError("element_columns is required and cannot be empty.")
+    if reference_name_column and not name_column:
+        raise ValueError("name_column is required when reference_name_column is used.")
+    if reference_energy_column and not reference_element_columns:
+        raise ValueError(
+            "reference_element_columns is required when reference_energy_column is used."
+        )
+
+    declared = {
+        "total_energy_column": total_energy_column,
+        "output_column": output_column,
+        "elemental_energy_element_column": elemental_energy_element_column,
+        "elemental_energy_value_column": elemental_energy_value_column,
+    }
+    empty = sorted(key for key, value in declared.items() if not value)
+    if empty:
+        raise ValueError(f"Adsorption-energy arguments cannot be empty: {empty}")
+
+    required_frame = {total_energy_column, *element_columns.values()}
+    if reference_name_column:
+        required_frame.update({str(reference_name_column), str(name_column)})
+    else:
+        required_frame.add(str(reference_energy_column))
+        required_frame.update(dict(reference_element_columns or {}).values())
+    missing_frame = sorted(required_frame.difference(frame.columns))
+    if missing_frame:
+        raise ValueError(
+            f"Adsorption-energy input DataFrame is missing columns: {missing_frame}"
+        )
+    required_elements = {
+        elemental_energy_element_column,
+        elemental_energy_value_column,
+    }
+    missing_elements = sorted(required_elements.difference(elemental_energies.columns))
+    if missing_elements:
+        raise ValueError(
+            "Elemental-energy DataFrame is missing columns: " f"{missing_elements}"
+        )
+
+    elements = pd.DataFrame(elemental_energies)[
+        [elemental_energy_element_column, elemental_energy_value_column]
+    ].copy()
+    elements[elemental_energy_element_column] = elements[
+        elemental_energy_element_column
+    ].astype(str)
+    elements[elemental_energy_value_column] = pd.to_numeric(
+        elements[elemental_energy_value_column], errors="coerce"
+    )
+    required_species = pd.Index(element_columns.keys(), dtype="object")
+    selected_elements = elements.loc[
+        elements[elemental_energy_element_column].isin(required_species)
+    ]
+    duplicate_species = selected_elements.loc[
+        selected_elements[elemental_energy_element_column].duplicated(keep=False),
+        elemental_energy_element_column,
+    ].unique()
+    if len(duplicate_species):
+        raise ValueError(
+            "Elemental-energy DataFrame must contain one row per requested element; "
+            f"duplicates: {sorted(map(str, duplicate_species))}"
+        )
+    energy_by_element = selected_elements.set_index(elemental_energy_element_column)[
+        elemental_energy_value_column
+    ].reindex(required_species)
+    missing_species = energy_by_element.index[energy_by_element.isna()].tolist()
+    if missing_species:
+        raise ValueError(
+            "Elemental-energy DataFrame lacks finite energies for: "
+            f"{sorted(map(str, missing_species))}"
+        )
+
+    # Reference-name matching uses a merge below.  Normalize the positional
+    # index first so boolean validation remains aligned for OnePiece frames,
+    # whose stable row identity commonly lives in a non-RangeIndex.
+    result = pd.DataFrame(frame).copy().reset_index(drop=True)
+    current_counts = result[list(element_columns.values())].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    current_counts.columns = list(element_columns.keys())
+    if reference_name_column:
+        reference_columns = [
+            str(name_column),
+            total_energy_column,
+            *element_columns.values(),
+        ]
+        references = result[reference_columns].copy()
+        duplicate_names = references.loc[
+            references[str(name_column)].astype(str).duplicated(keep=False),
+            str(name_column),
+        ].astype(str).unique()
+        if len(duplicate_names):
+            raise ValueError(
+                "Reference names must be unique in the input DataFrame; duplicates: "
+                f"{sorted(duplicate_names)}"
+            )
+        rename = {total_energy_column: "__reference_energy"}
+        rename.update(
+            {column: f"__reference_count_{element}" for element, column in element_columns.items()}
+        )
+        references = references.rename(columns=rename)
+        result = result.merge(
+            references,
+            how="left",
+            left_on=str(reference_name_column),
+            right_on=str(name_column),
+            suffixes=("", "__reference"),
+            validate="many_to_one",
+        )
+        reference_energy = pd.to_numeric(result["__reference_energy"], errors="coerce")
+        reference_counts = result[
+            [f"__reference_count_{element}" for element in element_columns]
+        ].apply(pd.to_numeric, errors="coerce")
+        reference_counts.columns = list(element_columns.keys())
+        temporary = [
+            column
+            for column in result.columns
+            if column.startswith("__reference_") or column == f"{name_column}__reference"
+        ]
+    else:
+        reference_energy = pd.to_numeric(result[str(reference_energy_column)], errors="coerce")
+        reference_counts = result[list(dict(reference_element_columns or {}).values())].apply(
+            pd.to_numeric, errors="coerce"
+        )
+        reference_counts.columns = list(dict(reference_element_columns or {}).keys())
+        reference_counts = reference_counts.reindex(columns=list(element_columns.keys()))
+        temporary = []
+
+    invalid = (
+        pd.to_numeric(result[total_energy_column], errors="coerce").isna()
+        | reference_energy.isna()
+        | current_counts.isna().any(axis="columns")
+        | reference_counts.isna().any(axis="columns")
+    )
+    if invalid.any():
+        raise ValueError(
+            "Adsorption energy requires finite total energy, reference energy, and "
+            f"all declared element counts; invalid row indices: {result.index[invalid].tolist()[:20]}"
+        )
+    delta_counts = current_counts.subtract(reference_counts)
+    elemental_contribution = delta_counts.mul(energy_by_element, axis="columns").sum(
+        axis="columns", min_count=len(element_columns)
+    )
+    result[output_column] = (
+        pd.to_numeric(result[total_energy_column], errors="coerce")
+        - reference_energy
+        - elemental_contribution
+    )
+    return result.drop(columns=temporary, errors="ignore")
+
+
+def normalize_adsorption_energy_per_adsorbate(
+    frame: pd.DataFrame,
+    *,
+    adsorption_energy_column: str,
+    adsorbate_count_column: str,
+    output_column: str,
+) -> pd.DataFrame:
+    """Add adsorption energy per adsorbate using vectorized pandas division."""
+
+    required = {
+        adsorption_energy_column,
+        adsorbate_count_column,
+    }
+    missing = sorted(required.difference(frame.columns))
+    if missing:
+        raise ValueError(f"Per-adsorbate normalization is missing columns: {missing}")
+    result = pd.DataFrame(frame).copy()
+    energy = pd.to_numeric(result[adsorption_energy_column], errors="coerce")
+    count = pd.to_numeric(result[adsorbate_count_column], errors="coerce")
+    invalid = energy.isna() | count.isna() | count.le(0)
+    if invalid.any():
+        raise ValueError(
+            "Per-adsorbate normalization requires finite energy and positive count; "
+            f"invalid row indices: {result.index[invalid].tolist()[:20]}"
+        )
+    result[output_column] = energy.div(count)
+    return result
+
+
 def add_adsorption_energies(
     frame: pd.DataFrame,
     gas_references_ev: Mapping[str, float] | GasReferences | None = None,

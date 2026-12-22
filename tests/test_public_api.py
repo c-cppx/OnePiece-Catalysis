@@ -19,10 +19,18 @@ CURATED_EXPORTS = {
     # Load data
     "bundled_catalysis_hub_dataset",
     "crawl_root_to_frame",
+    "crawl_roots_to_evaluation_hdf",
+    "enrich_crawled_frame",
+    "inventory_root_to_frame",
     "load_dataset",
     "read_dataset_path",
+    "read_evaluation_hdf",
     "read_hdf_path",
     "save_dataset",
+    "surface_alloy_comparability_rules_for_preset",
+    "surface_oxide_reference_candidates_from_frame",
+    "validate_comparable_surface_alloy_rows",
+    "validate_evaluation_frame",
     # FAIR/provenance
     "ReferenceScheme",
     "build_dataset_provenance",
@@ -41,10 +49,23 @@ CURATED_EXPORTS = {
     "gas_free_energy",
     "oxygen_reference_from_h2o_h2",
     # Plotting
+    "D3plot",
+    "centeroflayer",
+    "get_GCN",
+    "numberofclusters",
     "plot_adsorption_energy_vs_frequency",
     "plot_row_metric_3d",
     "plot_structure_value_3d",
+    "prepare_multiphase_context_table",
+    "prepare_phase_candidate_plot_table",
+    "prepare_phase_field_plot_table",
+    "prepare_phase_transition_plot_table",
+    "prepare_plot_dataframe_for_latex",
     "save_dataframe_metric_plots_3d",
+    "filter_comparable_surface_alloy_rows",
+    "SurfaceAlloyComparabilityRules",
+    "write_latex_dataframe_table",
+    "write_multiphase_context_latex_table",
     # Electronic descriptors
     "add_atomic_magnetic_moment_descriptors",
     "add_atomic_reference_difference_descriptors",
@@ -83,9 +104,9 @@ LEGACY_EXPORTS = frozenset(
     doscar_projected_long_table doscar_select_energy_window doscar_to_xarray
     enrich_electronic_summaries ensure_name_index ensure_storage_layout
     estimate_phase_scan_slopes evaluate_expression filter_any_token filter_text
-    format_self_test_result gas_free_energy gas_reference_candidates
+    fixed_atom_indices fixed_atom_summary format_self_test_result gas_free_energy gas_reference_candidates
     generalized_coordination_numbers get_all_elements identify_surface_atom_indices
-    infer_adsorbate_recipe infer_adsorption_recipes infer_atomic_layers
+    infer_adsorbate_recipe infer_adsorption_recipes
     infer_reference_equation_from_formula integrate_atomic_electron_populations
     integrate_projected_dos integrate_total_dos load_dataset map_adsorption_columns
     map_atoms_by_species_and_position match_ir_frequencies

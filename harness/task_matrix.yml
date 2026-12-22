@@ -1,0 +1,111 @@
+version: 1
+description: "Task routing matrix for OnePiece coding agents."
+default:
+  read:
+    - AGENTS.md
+    - docs/source/agent_harness.md
+    - docs/source/pandas_workflow_style.md
+  verify:
+    - python scripts/agent_context.py --task "<task>"
+task_families:
+  backend_science:
+    keywords: [backend, adsorption, reference, thermo, gibbs, phase, vasp, bader, dos, chgcar]
+    read:
+      - docs/source/onepiece_backend_api.md
+      - docs/source/dataframe_schema.md
+      - docs/source/fair_and_provenance.md
+    implementation_home:
+      - src/onepiece
+    verify:
+      - PYTHONPATH=src python -m pytest -q tests/test_adsorption.py
+      - PYTHONPATH=src python -m pytest -q tests/test_phase_diagrams.py
+      - PYTHONPATH=src python -m pytest -q tests/test_workflow_provenance.py
+  thesis_workflow:
+    keywords: [thesis, chapter, figure, reservoir, convergence, surface alloy, workflow script]
+    read:
+      - docs/source/pandas_workflow_style.md
+      - docs/source/artifact_policy.md
+      - ../OnePieceApplications/local/phd_thesis_figures/README.md
+    implementation_home:
+      - ../OnePieceApplications/scripts/thesis_workflow
+      - ../OnePieceApplications/local/phd_thesis_figures
+    verify:
+      - Run external application tests from ../OnePieceApplications when requested.
+      - cd ../OnePieceApplications && PYTHONPATH=../OnePiece/src python -m py_compile scripts/thesis_workflow/<script>.py
+  convergence:
+    keywords: [convergence, kpoint, encut, slab thickness, fixed layer, smearing]
+    read:
+      - ../OnePieceApplications/local/phd_thesis_figures/01_four_alloys/cluster_submission/README.md
+      - docs/source/artifact_policy.md
+      - docs/source/pandas_workflow_style.md
+    implementation_home:
+      - ../OnePieceApplications/scripts/thesis_workflow
+      - ../OnePieceApplications/local/phd_thesis_figures/01_four_alloys/cluster_submission
+    verify:
+      - Run external convergence workflow tests from ../OnePieceApplications when requested.
+      - cd ../OnePieceApplications && bash local/phd_thesis_figures/01_four_alloys/cluster_submission/<script>.sh --dry-run
+  ui_maintenance:
+    keywords: [streamlit, ui, onepiece-studio, studio, workflow builder, visualize]
+    read:
+      - docs/source/ui_vnext_rebuild_plan.md
+      - docs/source/onepiece_backend_api.md
+      - ui/README.md
+    implementation_home:
+      - ui/src/onepiece_studio
+    verify:
+      - PYTHONPATH=src:ui/src python -m pytest -q tests/test_ui_workflow_state.py
+      - PYTHONPATH=src:ui/src python -m pytest -q tests/test_full_ui_audit.py
+  tutorials:
+    keywords: [tutorial, notebook, example, config, workflow inputs]
+    read:
+      - docs/source/pandas_workflow_style.md
+      - ../OnePieceApplications/notebooks/tutorial_workflows/README.md
+      - docs/source/artifact_policy.md
+    implementation_home:
+      - ../OnePieceApplications/notebooks/tutorial_workflows
+      - ../OnePieceApplications/notebooks
+    verify:
+      - cd ../OnePieceApplications && PYTHONPATH=../OnePiece/src python notebooks/tutorial_workflows/run_all_configured_workflows.py
+      - cd ../OnePieceApplications && python -m py_compile notebooks/tutorial_workflows/*.py
+  packaging:
+    keywords: [package, release, artifact, build, publish, docs, readthedocs]
+    read:
+      - docs/source/artifact_policy.md
+      - docs/source/release_workflow.md
+      - pyproject.toml
+      - ui/pyproject.toml
+    implementation_home:
+      - pyproject.toml
+      - ui/pyproject.toml
+      - MANIFEST.in
+      - docs
+    verify:
+      - python scripts/release_check.py --skip-docs --skip-build
+  cluster:
+    keywords: [cluster, justus, sbatch, submit, stage, poscar archive]
+    read:
+      - ../OnePieceApplications/local/phd_thesis_figures/01_four_alloys/cluster_submission/README.md
+      - docs/source/artifact_policy.md
+    implementation_home:
+      - ../OnePieceApplications/local/phd_thesis_figures/01_four_alloys/cluster_submission
+    verify:
+      - cd ../OnePieceApplications && bash local/phd_thesis_figures/01_four_alloys/cluster_submission/<script>.sh --dry-run
+rules:
+  function_extraction:
+    extract_when:
+      - "Used more than three times total."
+      - "Reusable backend scientific operation."
+      - "Needs focused tests or provenance."
+      - "Name captures a real workflow concept."
+    avoid_when:
+      - "One-off pandas manipulation is clearer inline."
+      - "Helper name hides scientific meaning."
+  pandas_recipe_order:
+    - load
+    - inspect
+    - normalize
+    - filter
+    - derive
+    - validate
+    - plot_or_export
+    - manifest

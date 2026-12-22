@@ -110,7 +110,7 @@ This creates an RO-Crate-style `ro-crate-metadata.json` next to the manifest.
 ## 7. Open In The UI
 
 ```bash
-onepiece-studio hdf created_frame.hdf --key df
+onepiece-studio workbench created_frame.hdf
 ```
 
 For managed datasets, use the Python API or add a UI entry point that loads the

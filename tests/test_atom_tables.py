@@ -13,8 +13,64 @@ from onepiece.atom_tables import (
     atomic_properties_multiindex_table,
     ensure_structure_columns,
     gas_reference_element_statistics,
+    select_atom_value,
     summarize_atom_reference_deltas,
 )
+
+
+def test_select_atom_value_returns_one_name_indexed_row_per_calculation() -> None:
+    atoms = pd.DataFrame(
+        {
+            "Name": ["calc-a", "calc-a", "calc-b"],
+            "atom_index": [0, 1, 0],
+            "atomic_charge_e": [0.1, 0.2, -0.3],
+        }
+    ).set_index(["Name", "atom_index"], drop=False)
+
+    result = select_atom_value(
+        atoms,
+        atom_index=1,
+        column="atomic_charge_e",
+        output_column="selected_charge_e",
+    )
+
+    assert result["Name"].tolist() == ["calc-a", "calc-b"]
+    assert result.loc[result["Name"].eq("calc-a"), "selected_charge_e"].iloc[0] == 0.2
+    assert pd.isna(result.loc[result["Name"].eq("calc-b"), "selected_charge_e"].iloc[0])
+
+
+def test_select_atom_value_can_return_one_named_calculation() -> None:
+    atoms = pd.DataFrame(
+        {
+            "Name": ["calc-a", "calc-b"],
+            "atom_index": [0, 0],
+            "atomic_magnetic_moment_muB": [0.4, 0.7],
+        }
+    ).set_index(["Name", "atom_index"], drop=False)
+
+    result = select_atom_value(
+        atoms,
+        name="calc-b",
+        atom_index=0,
+        column="atomic_magnetic_moment_muB",
+    )
+
+    assert result.to_dict("records") == [
+        {"Name": "calc-b", "atom_0_atomic_magnetic_moment_muB": 0.7}
+    ]
+
+
+def test_atomic_properties_uses_final_ase_magnetic_moment_array() -> None:
+    atoms = Atoms("Ni2", positions=[(0, 0, 0), (2, 0, 0)])
+    atoms.set_array("magmoms", np.asarray([0.6, 0.8]))
+
+    result = atomic_properties_multiindex_table(
+        pd.DataFrame({"Name": ["ni"], "struc": [atoms]}),
+        structure_column="struc",
+    )
+
+    assert result["atomic_magnetic_moment_muB"].tolist() == [0.6, 0.8]
+    assert result["magnetic_moment_source"].eq("ase_final_array").all()
 
 
 def test_element_specific_gas_mapping_ignores_gas_atom_order() -> None:
@@ -152,14 +208,16 @@ def test_gas_reference_override_selects_requested_reference() -> None:
     assert reference_map.loc[("gasphases-CO-alt", 0), "reference_name"] == "gasphases-CO-alt"
 
 
-def test_ensure_structure_columns_recovers_contcar_and_falls_back(tmp_path: Path) -> None:
+def test_ensure_structure_columns_uses_only_materialized_structures(tmp_path: Path) -> None:
     atoms = _atoms(["Cu", "O"])
     contcar = tmp_path / "CONTCAR"
     write(contcar, atoms, format="vasp")
 
-    recovered = ensure_structure_columns(pd.DataFrame({"Name": ["calc"], "contcar_path": [str(contcar)]}))
-    assert recovered.loc[0, "CONTCAR"].__class__.__name__ == "Atoms"
-    assert recovered.loc[0, "structure_source_for_atom_table"] == "contcar_path"
+    missing = ensure_structure_columns(
+        pd.DataFrame({"Name": ["calc"], "unused_path": [str(contcar)]})
+    )
+    assert missing.loc[0, "CONTCAR"] is None
+    assert missing.loc[0, "structure_source_for_atom_table"] == "missing"
 
     fallback = ensure_structure_columns(pd.DataFrame({"Name": ["calc"], "struc": [atoms]}))
     assert fallback.loc[0, "CONTCAR"].__class__.__name__ == "Atoms"

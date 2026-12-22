@@ -112,7 +112,7 @@ the recommended visual sequence is:
 
 Those views are now documented in more detail here:
 
-- [Recommended Analysis Views](recommended_analysis_views.md)
+- [DataFrame Graph Workbench](node_workbench_design.md)
 
 ## Calculation Quality
 

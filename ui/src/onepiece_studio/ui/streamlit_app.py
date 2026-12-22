@@ -10,6 +10,7 @@ from onepiece_studio.adapters import (
     apply_controlroom_filters,
     load_source_cached,
 )
+from onepiece_studio.branding import load_studio_icon_image
 from onepiece_studio.config import OnePieceStudioConfig
 from onepiece_studio.demo import demo_source, local_default_source
 from onepiece_studio.schema import infer_schema
@@ -26,7 +27,11 @@ from onepiece_studio.ui.workflow_builder import apply_workflow_operations, rende
 def run_app(source: DatabaseSource, config: OnePieceStudioConfig) -> None:
     import streamlit as st
 
-    st.set_page_config(page_title=config.title, page_icon="PF", layout="wide")
+    st.set_page_config(
+        page_title=config.title,
+        page_icon=load_studio_icon_image(),
+        layout="wide",
+    )
     _inject_styles(st)
 
     try:

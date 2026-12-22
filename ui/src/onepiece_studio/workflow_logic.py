@@ -150,6 +150,7 @@ def standard_operation_recipe(
                     "temperature": 298.15,
                     "energy_column": "E",
                     "output_column": "G",
+                    "expression_column": "free_energy_expression",
                     "label": "derive Gibbs free energies at 298.15 K",
                 },
                 {
@@ -159,10 +160,23 @@ def standard_operation_recipe(
                     "energy_column": "E",
                     "gibbs_column": "G",
                     "output_column": "adsorption_free_energy",
+                    "expression_column": "free_energy_expression",
                     "label": "derive adsorption Gibbs free energies from dataset references",
                 },
             ],
-            "Builds a thermochemistry-ready workflow: assign clean surface references, derive `G`, then calculate `adsorption_free_energy` where the required row-local thermo columns and gas references are available.",
+            "Builds a thermochemistry-ready workflow: assign clean surface references, derive `G` and `free_energy_expression`, then calculate `adsorption_free_energy` where the required row-local thermo columns and gas references are available.",
+        )
+    if recipe == "Build free-energy expressions":
+        return (
+            [
+                {
+                    "kind": "derive_free_energy_expressions",
+                    "energy_column": "E",
+                    "output_column": "free_energy_expression",
+                    "label": "derive symbolic free-energy expressions from E, composition, and thermal terms",
+                }
+            ],
+            "Adds `free_energy_expression`, `free_energy_source_column`, and `free_energy_missing_terms` so downstream phase diagrams can substitute temperature and chemical potentials.",
         )
     if recipe == "Count all detected elements":
         return (

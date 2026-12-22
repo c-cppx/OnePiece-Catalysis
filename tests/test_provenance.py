@@ -2,16 +2,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
+
 from onepiece.provenance import (
+    WORKFLOW_AUDIT_ATTR,
     ReferenceScheme,
     attach_workflow_audit_log,
     build_dataset_provenance,
+    dataframe_provenance_payload,
     entity_from_path,
     file_checksum,
+    plot_dataframe_provenance,
     provenance_graph,
+    provenance_graph_dot,
+    provenance_graph_svg,
     ro_crate_metadata,
     validate_provenance_payload,
+    write_artifact_provenance_sidecar,
+    write_provenance_diagram,
 )
+from onepiece.workflows import apply_operations
 
 
 def test_file_checksum_and_entity_from_path(tmp_path: Path) -> None:
@@ -122,6 +132,57 @@ def test_provenance_graph_exports_used_and_generated_edges(tmp_path: Path) -> No
     assert any(edge["target"] == "onepiece:cuvo-oer" and edge["relation"] == "generated" for edge in graph["edges"])
 
 
+def test_provenance_graph_dot_exports_aiida_like_diagram_text(tmp_path: Path) -> None:
+    source = tmp_path / "created_frame.hdf"
+    source.write_text("fake hdf content")
+    record = build_dataset_provenance(dataset_id="cuvo-oer", source_path=source)
+
+    dot = provenance_graph_dot(record, title="CuVO provenance")
+
+    assert dot.startswith("digraph OnePieceProvenance")
+    assert 'shape="box"' in dot
+    assert 'shape="ellipse"' in dot
+    assert "CuVO provenance" in dot
+    assert "source_dataset" in dot
+    assert "OnePiece dataframe_snapshot" not in dot
+    assert "USED" in dot
+    assert "GENERATED" in dot
+
+
+def test_write_provenance_diagram_writes_dot_without_graphviz(tmp_path: Path) -> None:
+    record = build_dataset_provenance(dataset_id="cuvo-oer")
+    output_path = write_provenance_diagram(record, tmp_path / "provenance.dot")
+
+    dot = output_path.read_text(encoding="utf-8")
+    assert output_path.name == "provenance.dot"
+    assert "onepiece:cuvo-oer" in dot
+    assert "OnePiece save_dataset" in dot
+
+
+def test_provenance_graph_svg_renders_without_graphviz() -> None:
+    record = build_dataset_provenance(dataset_id="cuvo-oer")
+
+    svg = provenance_graph_svg(record, title="CuVO provenance")
+
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"')
+    assert "<ellipse" in svg
+    assert "<rect" in svg
+    assert "CuVO provenance" in svg
+    assert "GENERATED" in svg
+
+
+def test_write_artifact_provenance_sidecar_saves_next_to_plot(tmp_path: Path) -> None:
+    record = build_dataset_provenance(dataset_id="cuvo-oer")
+    plot_path = tmp_path / "cuvo_phase_plot.png"
+    plot_path.write_bytes(b"plot")
+
+    sidecar = write_artifact_provenance_sidecar(record, plot_path, title="CuVO provenance")
+
+    assert sidecar == tmp_path / "cuvo_phase_plot_provenance.svg"
+    assert sidecar.exists()
+    assert "CuVO provenance" in sidecar.read_text(encoding="utf-8")
+
+
 def test_attach_workflow_audit_log_adds_dataframe_entities_and_activities() -> None:
     record = build_dataset_provenance(dataset_id="derived")
     payload = attach_workflow_audit_log(
@@ -140,6 +201,70 @@ def test_attach_workflow_audit_log_adds_dataframe_entities_and_activities() -> N
     assert payload["activities"][1]["kind"] == "derive_scalar"
     assert any(entity["id"] == "dataframe:step-0" for entity in payload["entities"])
     assert any(entity["id"] == "dataframe:step-1" for entity in payload["entities"])
+
+
+def test_dataframe_provenance_payload_uses_workflow_audit_attrs() -> None:
+    frame = pd.DataFrame({"Name": ["row-a", "row-b"], "E": [1.0, 2.0]})
+    result = apply_operations(
+        frame,
+        [
+            {
+                "kind": "derive_scalar",
+                "label": "Shift energy",
+                "left": "E",
+                "operator": "+",
+                "scalar": 0.2,
+                "new_column": "E_shifted",
+            }
+        ],
+    )
+
+    assert result.dataframe.attrs[WORKFLOW_AUDIT_ATTR] == result.audit_log
+    payload = dataframe_provenance_payload(result.dataframe, dataset_id="shifted")
+    graph = provenance_graph(payload)
+
+    assert any(node["id"] == "dataframe:shifted" for node in graph["nodes"])
+    assert any(node["id"] == "workflow-step:1:derive_scalar" for node in graph["nodes"])
+    assert any(
+        edge["source"] == "dataframe:step-1" and edge["target"] == "activity:shifted:final_dataframe"
+        for edge in graph["edges"]
+    )
+
+
+def test_plot_dataframe_provenance_writes_dot_from_final_dataframe(tmp_path: Path) -> None:
+    frame = pd.DataFrame({"Name": ["row-a", "row-b"], "E": [1.0, 3.0]})
+    result = apply_operations(
+        frame,
+        [
+            {
+                "kind": "derive_scalar",
+                "label": "Shift energy",
+                "left": "E",
+                "operator": "+",
+                "scalar": 0.2,
+                "new_column": "E_shifted",
+            },
+            {
+                "kind": "filter",
+                "label": "Keep low shifted energies",
+                "column": "E_shifted",
+                "operator": "<=",
+                "value": 2.0,
+            }
+        ],
+    )
+
+    output_path = plot_dataframe_provenance(result.dataframe, tmp_path / "final_dataframe.dot", dataset_id="shifted")
+
+    dot = output_path.read_text(encoding="utf-8")
+    assert "Final dataframe" in dot
+    assert "Shift energy" in dot
+    assert "Keep low shifted energies" in dot
+    assert "rows: 2 -&gt; 2" in dot or "rows: 2 -> 2" in dot
+    assert "rows: 2 -&gt; 1 (1 filtered)" in dot or "rows: 2 -> 1 (1 filtered)" in dot
+    assert "used: E" in dot
+    assert "added: E_shifted" in dot
+    assert "dataframe:shifted" in dot
 
 
 def test_ro_crate_metadata_exports_entities_activities_and_agents(tmp_path: Path) -> None:

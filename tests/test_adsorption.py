@@ -14,8 +14,9 @@ from onepiece.adsorption import (
     add_recipe_adsorption_energies,
     adsorption_view,
     annotate_copt_paths,
-    assign_surface_references,
     assign_surface_reference_descendants,
+    assign_surface_references,
+    calculate_adsorption_energy,
     compile_adsorbate_pattern,
     compile_reference_descendant_pattern,
     copt_barrier_summary,
@@ -25,6 +26,7 @@ from onepiece.adsorption import (
     infer_adsorbate_recipe,
     infer_adsorption_recipes,
     infer_reference_equation_from_formula,
+    normalize_adsorption_energy_per_adsorbate,
     parse_reference_equation,
     surface_key_from_name,
 )
@@ -147,7 +149,7 @@ def test_annotate_copt_paths_uses_name_index_and_fixbond_constraints() -> None:
 def test_annotate_copt_paths_builds_series_id_from_path_when_name_is_only_step() -> None:
     frame = pd.DataFrame(
         {
-            "Path": ["/tmp/Cu++slabs++211++Ga-surface++3x3x4++1++a/copt/H2COOH_AB_2%H2CO_OH_1/1/03"],
+            "Path": ["/tmp/Cu/slabs/211/Ga-surface/3x3x4/1/a/copt/H2COOH_AB_2%H2CO_OH_1/1/03"],
             "E": [-1.0],
         },
         index=pd.Index(["03"], name="Name"),
@@ -156,11 +158,11 @@ def test_annotate_copt_paths_builds_series_id_from_path_when_name_is_only_step()
     annotated = annotate_copt_paths(frame)
     row = annotated.iloc[0]
 
-    assert row["copt_surface_base"] == "Cu++slabs++211++Ga-surface++3x3x4++1++a"
+    assert row["copt_surface_base"] == "Cu/slabs/211/Ga-surface/3x3x4/1/a"
     assert row["copt_reaction"] == "H2COOH_AB_2%H2CO_OH_1"
     assert row["copt_path_id"] == "1"
     assert row["copt_step"] == 3
-    assert str(row["copt_series_id"]).endswith("|Cu++slabs++211++Ga-surface++3x3x4++1++a|H2COOH_AB_2%H2CO_OH_1|1")
+    assert str(row["copt_series_id"]).endswith("|Cu/slabs/211/Ga-surface/3x3x4/1/a|H2COOH_AB_2%H2CO_OH_1|1")
 
 
 def test_recipe_adsorption_energies_match_expected_values() -> None:
@@ -289,6 +291,12 @@ def test_adsorbate_detection_accepts_custom_token_api() -> None:
     assert guess_adsorbate("Cu-111-clean-NO3-1", tokens=()) == ""
 
 
+def test_default_adsorbate_detection_recognizes_methane_fragments() -> None:
+    assert guess_adsorbate("Cu-110-clean-CH2-completion") == "CH2"
+    assert guess_adsorbate("Ni-110-clean-CH-completion") == "CH"
+    assert guess_adsorbate("Cu-110-clean-C-completion") == "C"
+
+
 def test_surface_key_strips_extended_adsorbate_tokens() -> None:
     assert surface_key_from_name("CuMgO-H2NCHO-4") == "CuMgO"
     assert surface_key_from_name("MgOCu-HCOO_H-1") == "MgOCu"
@@ -318,7 +326,7 @@ def test_assign_surface_references_uses_parent_folder_for_ci_and_copt_descendant
                 f"{surface}-CI-HCOO_AB%HCOOH_AB-1-00",
                 "00",
             ],
-            "relative_path": [
+            "Path": [
                 "Cu/slabs/111/Ga-surface/3x3x4/1",
                 "Cu/slabs/111/Ga-surface/3x3x4/1/copt",
                 "Cu/slabs/111/Ga-surface/3x3x4/1/CI/HCOO_AB%HCOOH_AB/1/00",
@@ -381,7 +389,7 @@ def test_nested_oxygen_adsorption_sequence_uses_topmost_surface_reference() -> N
     frame = pd.DataFrame(
         {
             "Name": [surface, oxygenated, co_on_oxygenated],
-            "relative_path": [
+            "Path": [
                 "Cu/slabs/111/Ga-surface/3x3x4/1",
                 "Cu/slabs/111/Ga-surface/3x3x4/1/Ox4/1",
                 "Cu/slabs/111/Ga-surface/3x3x4/1/Ox4/1/CO/1",
@@ -434,6 +442,66 @@ def test_elemental_adsorption_energy_uses_structure_difference_and_mu_references
     assert np.isclose(row["mu_O_eV"], -6.0)
     assert np.isclose(row["mu_C_eV"], -11.0)
     assert np.isclose(row["adsorption_energy"], 17.5)
+
+
+def test_strict_adsorption_energy_returns_only_final_total_then_normalizes() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["clean", "adsorbed"],
+            "surface_reference": ["clean", "clean"],
+            "G": [-10.0, -25.0],
+            "n_C": [0, 1],
+            "n_H": [0, 2],
+            "n_O": [0, 1],
+            "n_adsorbates": [0, 2],
+        }
+    )
+    elemental = pd.DataFrame(
+        {"element": ["C", "H", "O"], "G_element": [-5.0, -2.0, -3.0]}
+    )
+
+    result = calculate_adsorption_energy(
+        frame,
+        elemental,
+        total_energy_column="G",
+        output_column="adsorption_free_energy_eV",
+        element_columns={"C": "n_C", "H": "n_H", "O": "n_O"},
+        elemental_energy_element_column="element",
+        elemental_energy_value_column="G_element",
+        reference_name_column="surface_reference",
+        reference_energy_column=None,
+        name_column="Name",
+        reference_element_columns=None,
+    )
+
+    assert result.loc[1, "adsorption_free_energy_eV"] == -3.0
+    assert not any(column.startswith("__reference_") for column in result)
+    assert not any("slab" in column.lower() for column in result)
+
+    normalized = normalize_adsorption_energy_per_adsorbate(
+        result.loc[[1]],
+        adsorption_energy_column="adsorption_free_energy_eV",
+        adsorbate_count_column="n_adsorbates",
+        output_column="adsorption_free_energy_per_adsorbate_eV",
+    )
+    assert normalized.iloc[0]["adsorption_free_energy_per_adsorbate_eV"] == -1.5
+
+
+def test_strict_adsorption_energy_rejects_missing_declared_inputs() -> None:
+    with np.testing.assert_raises_regex(ValueError, "Exactly one"):
+        calculate_adsorption_energy(
+            pd.DataFrame({"E": [-1.0], "n_C": [1]}),
+            pd.DataFrame({"element": ["C"], "energy": [-1.0]}),
+            total_energy_column="E",
+            output_column="adsorption_energy_eV",
+            element_columns={"C": "n_C"},
+            elemental_energy_element_column="element",
+            elemental_energy_value_column="energy",
+            reference_name_column=None,
+            reference_energy_column=None,
+            name_column=None,
+            reference_element_columns=None,
+        )
 
 
 def test_add_gibbs_free_energy_distinguishes_gas_and_adsorbate_rows() -> None:

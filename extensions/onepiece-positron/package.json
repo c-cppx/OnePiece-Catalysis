@@ -1,0 +1,32 @@
+{
+  "name": "onepiece-studio",
+  "displayName": "OnePiece Studio",
+  "description": "Local DataFrame workflow canvas for OnePiece",
+  "version": "0.1.0",
+  "publisher": "onepiece-local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.95.0",
+    "positron": "^2026.1.0"
+  },
+  "categories": ["Data Science", "Visualization"],
+  "activationEvents": ["onCommand:onepiece.openCanvas"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "onepiece.openCanvas",
+        "title": "OnePiece: Open Workflow Canvas"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.7.0"
+  }
+}

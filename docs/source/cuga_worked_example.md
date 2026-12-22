@@ -16,11 +16,11 @@ materials-specific columns for:
 
 The source file used here is:
 
-- `notebooks/phase_diagram_outputs/cuga_full_dataset.pkl`
+- `../OnePieceApplications/notebooks/phase_diagram_outputs/cuga_full_dataset.pkl`
 
 The underlying analysis script is:
 
-- `notebooks/build_cuga_worked_example.py`
+- `../OnePieceApplications/notebooks/build_cuga_worked_example.py`
 
 ## Why This Example Matters
 
@@ -47,7 +47,8 @@ The script:
    - coordination trends
    - charge/coordinaton correlation
    - ASE-derived slab geometry
-5. writes summary tables back into the repo
+5. writes summary tables into the external application workspace and refreshed
+   documentation figures when explicitly regenerated
 
 ## 1. Bulk Formation Energy Versus Ga Content
 
@@ -110,7 +111,14 @@ to:
 
 The dataset already contains charge-like descriptors for Ga and Cu atoms.
 
-![Ga charge versus coordination](_static/worked_examples/cuga/charge_vs_gcn.png)
+The surface-alloy composition is calculated as
+`100 * Ga / (Cu + Ga)` from the atom counts. Every available Miller index is
+shown separately in the legend and assigned its own color. Four isolated charge
+outliers (`Cu-111-Ga-4x4x4-9`, `Cu-111-Ga-4x4x4-14`,
+`Cu-211-Ga-4x3x4-6`, and `Cu-211-Ga-3x3x4-4-c`) are excluded from this overview
+and remain available in the source dataset.
+
+![Average Ga charge versus Ga percentage for Cu/Ga surface alloys, colored by hkl facet](_static/worked_examples/cuga/ga_charge_vs_surface_ga_percent.png)
 
 This is a good bridge between local chemistry and local structure:
 
@@ -167,9 +175,9 @@ story usually mixes:
 
 The script also writes summary tables:
 
-- `notebooks/phase_diagram_outputs/worked_example_tables/cuga_bulk_lowest_formation_energies.csv`
-- `notebooks/phase_diagram_outputs/worked_example_tables/cuga_surface_best_candidates.csv`
-- `notebooks/phase_diagram_outputs/worked_example_tables/cuga_geometry_summary.csv`
+- `../OnePieceApplications/notebooks/phase_diagram_outputs/worked_example_tables/cuga_bulk_lowest_formation_energies.csv`
+- `../OnePieceApplications/notebooks/phase_diagram_outputs/worked_example_tables/cuga_surface_best_candidates.csv`
+- `../OnePieceApplications/notebooks/phase_diagram_outputs/worked_example_tables/cuga_geometry_summary.csv`
 
 These are useful when you want the same information in a manuscript-friendly or
 meeting-friendly tabular form.
@@ -179,7 +187,8 @@ meeting-friendly tabular form.
 Run:
 
 ```bash
-python notebooks/build_cuga_worked_example.py
+cd ../OnePieceApplications
+PYTHONPATH=../OnePiece/src python notebooks/build_cuga_worked_example.py
 ```
 
 It will regenerate:

@@ -86,7 +86,7 @@ from onepiece import crawl_root_to_hdf
 
 crawl_root_to_hdf(
     root="calculations/mnvo_oer",
-    output_path="data/mnvo_oer_crawl.hdf",
+    output_hdf="data/mnvo_oer_crawl.hdf",
     key="df",
     calc_file="final.traj",
     thermo_filename="out.txt",
@@ -97,7 +97,7 @@ crawl_root_to_hdf(
 After this step, the HDF can be opened by the CLI:
 
 ```bash
-onepiece-studio hdf data/mnvo_oer_crawl.hdf --key df --title "MnVO OER Crawl"
+onepiece-studio workbench data/mnvo_oer_crawl.hdf
 ```
 
 ## Two-Stage Electronic Enrichment
@@ -122,6 +122,59 @@ enriched = enrich_electronic_summaries(
 This pattern is useful because the first step gives you a quick table for
 screening, while the second step adds more expensive descriptors such as charge
 and DOS summaries.
+
+## HDF-Only Evaluation Boundary
+
+Use an evaluation HDF when downstream analysis must be independent of the
+original calculation tree:
+
+```python
+from onepiece import crawl_roots_to_evaluation_hdf, read_evaluation_hdf
+
+crawl_roots_to_evaluation_hdf(
+    {"screening": "calculations/screening"},
+    "data/screening_evaluation.hdf",
+    read_electronic_files=True,
+)
+
+frame = read_evaluation_hdf(
+    "data/screening_evaluation.hdf",
+    capabilities=("base", "structures", "file_status", "thermochemistry"),
+)
+```
+
+The HDF contains three keys:
+
+- `df`: included rows with materialized structures, energies, status flags, and
+  crawl/enrichment summaries.
+- `crawl_audit`: every candidate folder and the reason it was included or
+  dropped.
+- `manifest`: JSON metadata for the crawl settings, filters, roots, and output.
+
+The manifest also carries the strict evaluation contract: canonical schema
+version, dataframe key, row count, ordered columns and dtypes, inferred
+materialized capabilities, and a deterministic schema fingerprint. The writer
+derives these fields after the dataframe has been serialized so the contract
+describes the HDF schema that readers actually observe.
+
+The default evaluation filters drop candidate rows whose relative name or path
+contains `backup`, `test`, or `convergence`, then keep only leaf calculation
+folders after those exclusions. Evaluation workflows should use columns already
+stored in `df`; `Path` remains provenance text and is not used to recover
+missing structures, charges, DOS, frequencies, or file-status flags.
+
+Treat the crawl as an explicit build step. If a later workflow requires a
+capability that is absent, produce a new evaluation HDF with the corresponding
+enrichment enabled. Do not make plotting or phase-diagram code depend on whether
+the original calculation tree is currently mounted.
+
+Use `validate_evaluation_frame(...)` when a workflow needs a specific contract:
+
+```python
+from onepiece import validate_evaluation_frame
+
+report = validate_evaluation_frame(frame, capabilities=("base", "charges"))
+```
 
 ## Treating The Bundled HDF As Crawl Output
 

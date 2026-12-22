@@ -196,15 +196,7 @@ but not the information needed to interpret those numbers.
 Open the original HDF:
 
 ```bash
-onepiece-studio hdf src/onepiece/data/catalysis_hub_co2_subset.hdf \
-  --key df \
-  --title "Catalysis-Hub CO2 Tutorial"
-```
-
-Or open the bundled tutorial shortcut:
-
-```bash
-onepiece-studio tutorial
+onepiece-studio workbench src/onepiece/data/catalysis_hub_co2_subset.hdf
 ```
 
 The UI is only the front end. The scientific logic should remain in the backend

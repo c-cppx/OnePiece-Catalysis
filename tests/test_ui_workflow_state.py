@@ -30,7 +30,9 @@ from onepiece_studio.ui.streamlit_app import build_page_functions
 from onepiece_studio.ui.visualize import (
     _chart_interpretation,
     _chart_presets,
+    _column_lineage,
     _column_plot_label,
+    _plot_row_accounting,
 )
 from onepiece_studio.ui.workbook import EDIT_STATE_KEY, apply_session_edits
 from onepiece_studio.ui.workflow_builder import (
@@ -645,9 +647,23 @@ def test_standard_operation_recipe_adsorption_gibbs_starter_builds_bundle() -> N
     assert operations[0]["kind"] == "derive_adsorption_columns"
     assert operations[1]["kind"] == "derive_gibbs_free_energy"
     assert operations[1]["temperature"] == 298.15
+    assert operations[1]["expression_column"] == "free_energy_expression"
     assert operations[2]["kind"] == "derive_gibbs_adsorption"
     assert operations[2]["output_column"] == "adsorption_free_energy"
-    assert "thermochemistry-ready workflow" in description
+    assert operations[2]["expression_column"] == "free_energy_expression"
+    assert "free_energy_expression" in description
+
+
+def test_standard_operation_recipe_free_energy_expression_builds_bundle() -> None:
+    operations, description = _standard_operation_recipe(
+        "Build free-energy expressions",
+        {},
+    )
+
+    assert len(operations) == 1
+    assert operations[0]["kind"] == "derive_free_energy_expressions"
+    assert operations[0]["output_column"] == "free_energy_expression"
+    assert "temperature and chemical potentials" in description
 
 
 def test_chart_presets_include_adsorption_analysis_when_columns_exist() -> None:
@@ -717,6 +733,40 @@ def test_plot_labels_and_interpretation_are_scientific_and_readable() -> None:
     assert "CO adsorption energy per CO / eV" in text
     assert "Adsorption site" in text
     assert "electronic-structure" in text
+
+
+def test_visualizer_row_accounting_and_column_lineage_use_workflow_audit() -> None:
+    input_frame = pd.DataFrame({"E": [1.0, 2.0, None], "E_shifted": [1.5, 2.5, None]})
+    plot_frame = input_frame.dropna(subset=["E", "E_shifted"])
+    audit_log = [
+        {
+            "step_index": 1,
+            "kind": "derive_scalar",
+            "label": "Shift energy",
+            "added_columns": ["E_shifted"],
+            "used_columns": ["E"],
+            "input_row_count": 3,
+            "filtered_row_count": 0,
+            "output_row_count": 3,
+        }
+    ]
+
+    assert _plot_row_accounting(input_frame, plot_frame) == {
+        "input_rows": 3,
+        "filtered_rows": 1,
+        "output_rows": 2,
+    }
+    assert _column_lineage(["E_shifted"], audit_log) == [
+        {
+            "column": "E_shifted",
+            "step": 1,
+            "operation": "Shift energy",
+            "rows in": 3,
+            "filtered": 0,
+            "rows left": 3,
+            "used columns": "E",
+        }
+    ]
 
 
 def test_workflow_can_set_constant_column() -> None:

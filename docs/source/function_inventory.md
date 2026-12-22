@@ -55,4 +55,4 @@ If a new function changes scientific meaning, it should normally live in
 `adsorption`, `thermo`, `vasp`, or `ase_analysis`.
 
 If a new function changes how the UI manipulates a dataframe, it should normally
-live in `workflows` or `services`, not inside Streamlit widget code.
+live in `workflows` or `services`, not inside UI widget code.

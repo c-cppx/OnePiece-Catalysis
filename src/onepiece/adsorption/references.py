@@ -10,18 +10,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from onepiece.adsorption.copt import is_constrained_optimization
 from onepiece.adsorption.cleaning import (
     assign_surface_reference_descendants,
     drop_name_excluded_reference_candidates,
+)
+from onepiece.adsorption.cleaning import (
     drop_nested_reference_candidates as _drop_nested_reference_candidates,
 )
+from onepiece.adsorption.copt import is_constrained_optimization
 from onepiece.adsorption.formulas import (
     DEFAULT_ADSORBATE_TOKENS,
     DEFAULT_REFERENCE_DESCENDANT_MARKERS,
-    count_element,
     compile_adsorbate_pattern,
     compile_reference_descendant_pattern,
+    count_element,
     formula_counts,
     guess_adsorbate,
     surface_key_from_name,
@@ -257,7 +259,7 @@ def choose_surface_references(
     adsorbate_tokens: Sequence[str] = DEFAULT_ADSORBATE_TOKENS,
     adsorbate_elements: Sequence[str] = ("C", "H"),
     reference_descendant_markers: Sequence[str] = DEFAULT_REFERENCE_DESCENDANT_MARKERS,
-    reference_path_columns: Sequence[str] = ("relative_path", "Path"),
+    reference_path_columns: Sequence[str] = ("Path",),
     exclude_reference_name_substrings: Sequence[str] = (),
     exclude_reference_name_patterns: Sequence[str | re.Pattern[str]] = (),
     drop_nested_reference_candidates: bool = True,
@@ -303,7 +305,7 @@ def assign_surface_references(
     adsorbate_tokens: Sequence[str] = DEFAULT_ADSORBATE_TOKENS,
     adsorbate_elements: Sequence[str] = ("C", "H"),
     reference_descendant_markers: Sequence[str] = DEFAULT_REFERENCE_DESCENDANT_MARKERS,
-    reference_path_columns: Sequence[str] = ("relative_path", "Path"),
+    reference_path_columns: Sequence[str] = ("Path",),
     exclude_reference_name_substrings: Sequence[str] = (),
     exclude_reference_name_patterns: Sequence[str | re.Pattern[str]] = (),
     mark_reference_descendants_as_adsorbates: bool = True,

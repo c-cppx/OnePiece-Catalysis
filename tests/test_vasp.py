@@ -4,9 +4,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 from ase import Atoms
 from ase.calculators.vasp.vasp_auxiliary import VaspChargeDensity
 
+import onepiece.vasp as vasp_mod
 from onepiece import (
     add_adsorbate_charge_descriptors,
     add_atomic_charge_descriptors,
@@ -25,7 +27,64 @@ from onepiece import (
     read_doscar,
     read_vasp_valence_electrons,
 )
-from onepiece.vasp import acf_coordinate_max_delta
+from onepiece.vasp import (
+    DoscarData,
+    acf_coordinate_max_delta,
+    apply_atomic_information_function,
+    element_orbital_pdos_table,
+    plot_element_orbital_pdos,
+    read_legacy_dos_files,
+)
+
+
+def test_atomic_information_uses_final_moments_and_absolute_mean() -> None:
+    atoms = Atoms(
+        "Ni2Zn",
+        positions=[(-2.4, 0, 0), (2.4, 0, 0), (0, 0, 0)],
+        cell=(8, 8, 8),
+        pbc=False,
+    )
+    atoms.set_initial_magnetic_moments([1.0, 1.0, 0.0])
+    atoms.set_array("magmoms", np.array([-0.8, 0.2, 0.0]))
+
+    result = apply_atomic_information_function(pd.DataFrame({"struc": [atoms]}))
+
+    assert result.iloc[0][
+        "average_absolute_Ni_magnetic_moment_with_Zn_neighbor_muB"
+    ] == pytest.approx(0.5)
+
+
+def test_atomic_information_does_not_use_initial_moments_as_final_moments() -> None:
+    atoms = Atoms("NiZn", positions=[(0, 0, 0), (2.4, 0, 0)])
+    atoms.set_initial_magnetic_moments([1.0, 0.0])
+
+    result = apply_atomic_information_function(pd.DataFrame({"struc": [atoms]}))
+
+    assert np.isnan(
+        result.iloc[0][
+            "average_absolute_Ni_magnetic_moment_with_Zn_neighbor_muB"
+        ]
+    )
+
+
+def test_atomic_information_can_select_ni_atoms_with_ga_neighbours() -> None:
+    atoms = Atoms(
+        "Ni2Ga",
+        positions=[(-2.4, 0, 0), (5.0, 0, 0), (0, 0, 0)],
+        cell=(12, 8, 8),
+        pbc=False,
+    )
+    atoms.set_array("magmoms", np.array([-0.7, 0.2, 0.0]))
+
+    result = apply_atomic_information_function(
+        pd.DataFrame({"struc": [atoms]}),
+        function="average_absolute_ni_magnetic_moment_with_ga_neighbor",
+        output_column="average_absolute_Ni_magnetic_moment_with_Ga_neighbor_muB",
+    )
+
+    assert result.iloc[0][
+        "average_absolute_Ni_magnetic_moment_with_Ga_neighbor_muB"
+    ] == pytest.approx(0.7)
 
 
 def test_chgcar_atomic_population_and_charge_integration(tmp_path: Path) -> None:
@@ -106,9 +165,29 @@ def test_read_acf_and_default_atomic_charge_descriptors_prefer_bader(tmp_path: P
 
     assert row["charge_source_used"] == "acf"
     assert row["integrated_electron_populations"] == [1.1, 2.9]
+    assert np.allclose(row["acf_coordinates_A"], atoms.get_positions())
     assert np.allclose(row["atomic_charges"], [0.9, 1.1])
     assert bool(row["charge_coordinate_match"]) is True
     assert np.isclose(row["charge_coordinate_max_delta_A"], 0.0)
+
+
+def test_atomic_charge_descriptors_record_bad_chgcar_and_continue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calc_dir = tmp_path / "bad_chgcar"
+    calc_dir.mkdir()
+    (calc_dir / "CHGCAR").write_text("not a valid charge density\n", encoding="utf-8")
+    atoms = Atoms("He", positions=[[0.0, 0.0, 0.0]])
+
+    def raise_bad_chgcar(_path: object) -> object:
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(vasp_mod, "read_chgcar", raise_bad_chgcar)
+    row = add_atomic_charge_descriptors(
+        pd.DataFrame({"Name": ["bad"], "Path": [str(calc_dir)], "struc": [atoms]}),
+    ).iloc[0]
+
+    assert row["charge_source_used"] is None
+    assert row["integrated_electron_populations"] is None
+    assert "IndexError: list index out of range" == row["charge_read_error"]
 
 
 def test_read_vasp_valence_electrons_uses_outcar_summary_without_potcar(tmp_path: Path) -> None:
@@ -221,6 +300,236 @@ def test_add_projected_dos_descriptors_adds_dataframe_columns(tmp_path: Path) ->
 
     assert np.isclose(enriched.loc["test", "be_d_pdos_below_ef"], 1.5)
 
+
+def test_charge_descriptors_fail_without_materialized_columns_in_evaluation_mode() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["He-clean"],
+            "Formula": ["He"],
+            "E": [0.0],
+            "Path": ["/does/not/exist"],
+            "struc": [Atoms("He")],
+        }
+    )
+
+    with pytest.raises(ValueError, match="evaluation mode.*atomic_charges"):
+        add_atomic_reference_difference_descriptors(frame, evaluation_mode=True)
+
+
+def test_projected_dos_descriptors_fail_without_materialized_columns_in_evaluation_mode() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["He-clean"],
+            "Formula": ["He"],
+            "E": [0.0],
+            "Path": ["/does/not/exist"],
+            "struc": [Atoms("He")],
+        }
+    )
+
+    with pytest.raises(ValueError, match="evaluation mode.*he_s_pdos"):
+        add_projected_dos_descriptors(
+            frame,
+            [{"column": "he_s_pdos", "elements": ["He"], "orbitals": ["s"]}],
+            evaluation_mode=True,
+        )
+
+
+def test_projected_dos_descriptors_keep_materialized_columns_in_evaluation_mode() -> None:
+    frame = pd.DataFrame(
+        {
+            "Name": ["He-clean"],
+            "Formula": ["He"],
+            "E": [0.0],
+            "Path": ["/does/not/exist"],
+            "struc": [Atoms("He")],
+            "he_s_pdos": [1.5],
+        }
+    )
+
+    enriched = add_projected_dos_descriptors(
+        frame,
+        [{"column": "he_s_pdos", "elements": ["He"], "orbitals": ["s"]}],
+        evaluation_mode=True,
+    )
+
+    assert enriched["he_s_pdos"].tolist() == [1.5]
+
+
+def test_element_orbital_pdos_table_aggregates_compact_doscar(tmp_path: Path) -> None:
+    doscar_path = tmp_path / "DOSCAR"
+    _write_synthetic_doscar(doscar_path)
+    atoms = Atoms("HeBe")
+
+    table = element_orbital_pdos_table(doscar_path, atoms, normalization="per_atom")
+    be_d = table.xs(("Be", "d"), level=("element", "orbital")).sort_index()
+
+    assert table.index.names == ["element", "orbital", "energy_index"]
+    assert np.allclose(be_d["pdos"].to_numpy(dtype=float), [0.0, 0.5, 1.0, 0.5, 0.0])
+    assert set(table["orbital"]) == {"s", "p", "d"}
+
+
+def test_element_orbital_pdos_table_aggregates_lorbit_components() -> None:
+    energies = np.array([-1.0, 0.0, 1.0])
+    site_dos = np.zeros((2, 10, 3), dtype=float)
+    site_dos[:, 0, :] = energies
+    site_dos[0, 2, :] = 1.0
+    site_dos[0, 3, :] = 2.0
+    site_dos[0, 4, :] = 3.0
+    for column in [5, 6, 7, 8, 9]:
+        site_dos[0, column, :] = 1.0
+    data = DoscarData(
+        energies=energies,
+        total_dos=np.zeros((1, 3), dtype=float),
+        integrated_total_dos=np.zeros((1, 3), dtype=float),
+        site_dos=site_dos,
+        efermi=0.0,
+        source_path="synthetic/DOSCAR",
+        orbital_columns={
+            "s": 1,
+            "py": 2,
+            "pz": 3,
+            "px": 4,
+            "dxy": 5,
+            "dyz": 6,
+            "dz2": 7,
+            "dxz": 8,
+            "dx2": 9,
+        },
+    )
+
+    table = element_orbital_pdos_table(data, Atoms("CuGa"), normalization="sum")
+
+    cu_p = table.xs(("Cu", "p"), level=("element", "orbital")).sort_index()
+    cu_d = table.xs(("Cu", "d"), level=("element", "orbital")).sort_index()
+
+    assert np.allclose(cu_p["pdos"].to_numpy(dtype=float), [6.0, 6.0, 6.0])
+    assert np.allclose(cu_d["pdos"].to_numpy(dtype=float), [5.0, 5.0, 5.0])
+    assert np.isclose(
+        integrate_projected_dos(data, atom_indices=[0], orbitals="d", energy_window=(-1.0, 1.0)),
+        10.0,
+    )
+
+
+def test_legacy_dos_files_are_read_as_projected_dos(tmp_path: Path) -> None:
+    atoms = Atoms("HeBe")
+    _write_synthetic_legacy_dos(tmp_path, atoms)
+
+    legacy = read_legacy_dos_files(tmp_path, atoms=atoms)
+    table = element_orbital_pdos_table(legacy, atoms, normalization="sum")
+
+    be_d = table.xs(("Be", "d"), level=("element", "orbital")).sort_index()
+    he_p = table.xs(("He", "p"), level=("element", "orbital")).sort_index()
+
+    assert legacy.source_path == str(tmp_path / "DOS0")
+    assert legacy.natoms == 2
+    assert legacy.spin_polarized is True
+    assert np.allclose(be_d["pdos"].to_numpy(dtype=float), [0.0, 2.5, 5.0, 2.5, 0.0])
+    assert np.allclose(he_p["pdos"].to_numpy(dtype=float), [0.0, 3.0, 6.0, 3.0, 0.0])
+    assert np.isclose(
+        integrate_projected_dos(legacy, atom_indices=[1], orbitals="d", energy_window=(-1.0, 1.0)),
+        7.5,
+    )
+
+
+def test_signed_spin_element_pdos_keeps_up_positive_and_down_negative(tmp_path: Path) -> None:
+    atoms = Atoms("HeBe")
+    _write_synthetic_legacy_dos(tmp_path, atoms)
+
+    legacy = read_legacy_dos_files(tmp_path, atoms=atoms)
+    table = element_orbital_pdos_table(legacy, atoms, normalization="sum", spin="signed").reset_index(drop=True)
+    be_d = table.loc[
+        (table["element"] == "Be")
+        & (table["orbital"] == "d")
+    ].sort_values(["spin", "energy_eV"], kind="mergesort")
+    up = be_d.loc[be_d["spin"] == "up"].sort_values("energy_eV")
+    down = be_d.loc[be_d["spin"] == "down"].sort_values("energy_eV")
+
+    assert set(be_d["spin"]) == {"up", "down"}
+    assert np.allclose(up["pdos"].to_numpy(dtype=float), [0.0, 1.25, 2.5, 1.25, 0.0])
+    assert np.allclose(down["pdos"].to_numpy(dtype=float), [0.0, -1.25, -2.5, -1.25, 0.0])
+    assert np.allclose(up["spin_sign"].to_numpy(dtype=float), 1.0)
+    assert np.allclose(down["spin_sign"].to_numpy(dtype=float), -1.0)
+
+
+def test_signed_spin_element_pdos_plot_uses_negative_axis_for_down_spin(tmp_path: Path) -> None:
+    atoms = Atoms("HeBe")
+    _write_synthetic_legacy_dos(tmp_path, atoms)
+    legacy = read_legacy_dos_files(tmp_path, atoms=atoms)
+    output_path = tmp_path / "signed_pdos.png"
+
+    fig, axes = plot_element_orbital_pdos(
+        legacy,
+        atoms=atoms,
+        spin="signed",
+        title="Synthetic Spin PDOS",
+        save_path=output_path,
+    )
+
+    assert output_path.exists()
+    assert len(axes) == 2
+    assert axes[0].get_ylim()[0] < 0.0
+    assert axes[1].get_ylim()[0] < 0.0
+    labels = axes[1].get_legend_handles_labels()[1]
+    assert "Total DOS up" in labels
+    assert "Total DOS down" in labels
+    fig.clear()
+
+
+def test_legacy_nonspin_dos_files_are_read_as_projected_dos(tmp_path: Path) -> None:
+    atoms = Atoms("CuGa")
+    _write_synthetic_legacy_nonspin_dos(tmp_path, atoms)
+
+    legacy = read_legacy_dos_files(tmp_path, atoms=atoms)
+    table = element_orbital_pdos_table(legacy, atoms, normalization="sum")
+
+    cu_p = table.xs(("Cu", "p"), level=("element", "orbital")).sort_index()
+    ga_d = table.xs(("Ga", "d"), level=("element", "orbital")).sort_index()
+
+    assert legacy.source_path == str(tmp_path / "DOS0")
+    assert legacy.natoms == 2
+    assert legacy.spin_polarized is False
+    assert np.allclose(cu_p["pdos"].to_numpy(dtype=float), [0.0, 1.5, 3.0, 1.5, 0.0])
+    assert np.allclose(ga_d["pdos"].to_numpy(dtype=float), [0.0, 1.25, 2.5, 1.25, 0.0])
+    assert np.isclose(integrate_total_dos(legacy, energy_window=(-1.0, 1.0)), 3.0)
+    assert np.isclose(
+        integrate_projected_dos(legacy, atom_indices=[1], orbitals="d", energy_window=(-1.0, 1.0)),
+        3.75,
+    )
+
+
+def test_legacy_nonspin_site_files_can_be_read_without_total_dos(tmp_path: Path) -> None:
+    atoms = Atoms("CuGa")
+    _write_synthetic_legacy_nonspin_dos(tmp_path, atoms)
+    (tmp_path / "DOS0").unlink()
+
+    legacy = read_legacy_dos_files(tmp_path, atoms=atoms, allow_missing_total=True)
+
+    assert legacy.source_path == str(tmp_path / "DOS1")
+    assert legacy.spin_polarized is False
+    assert np.isclose(integrate_total_dos(legacy, energy_window=(-1.0, 1.0)), 8.25)
+    assert np.isclose(
+        integrate_projected_dos(legacy, atom_indices=[0], orbitals="p", energy_window=(-1.0, 1.0)),
+        4.5,
+    )
+
+
+def test_plot_element_orbital_pdos_saves_figure(tmp_path: Path) -> None:
+    doscar_path = tmp_path / "DOSCAR"
+    output_path = tmp_path / "pdos.png"
+    _write_synthetic_doscar(doscar_path)
+
+    fig, axes = plot_element_orbital_pdos(
+        doscar_path,
+        atoms=Atoms("HeBe"),
+        title="Synthetic PDOS",
+        save_path=output_path,
+    )
+
+    assert output_path.exists()
+    assert len(axes) == 2
+    assert "Total DOS" in axes[1].get_legend_handles_labels()[1]
+    fig.clear()
 
 def test_atomic_charge_and_pdos_long_tables_use_calculation_name_multiindex(tmp_path: Path) -> None:
     calc_dir = tmp_path / "calc"
@@ -361,6 +670,70 @@ def _write_synthetic_doscar(path: Path) -> None:
             )
 
     path.write_text("".join(lines))
+
+
+def _write_synthetic_legacy_dos(directory: Path, atoms: Atoms) -> None:
+    energies = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=float)
+    total_up = np.array([0.0, 1.0, 2.0, 1.0, 0.0], dtype=float)
+    total_down = np.array([0.0, -0.5, -1.0, -0.5, 0.0], dtype=float)
+    total_integrated = np.linspace(0.0, 1.0, energies.size)
+    np.savetxt(
+        directory / "DOS0",
+        np.column_stack([energies, total_up, total_down, total_integrated, -total_integrated]),
+        fmt="% .6f",
+    )
+
+    component_rows = [
+        {
+            "s": np.zeros_like(energies),
+            "p": np.array([0.0, 0.5, 1.0, 0.5, 0.0], dtype=float),
+            "d": np.zeros_like(energies),
+        },
+        {
+            "s": np.zeros_like(energies),
+            "p": np.zeros_like(energies),
+            "d": np.array([0.0, 0.25, 0.5, 0.25, 0.0], dtype=float),
+        },
+    ]
+    for atom_index, components in enumerate(component_rows[: len(atoms)], start=1):
+        columns = [energies]
+        columns.extend([components["s"], -components["s"]])
+        for _ in range(3):
+            columns.extend([components["p"], -components["p"]])
+        for _ in range(5):
+            columns.extend([components["d"], -components["d"]])
+        np.savetxt(directory / f"DOS{atom_index}", np.column_stack(columns), fmt="% .6f")
+
+
+def _write_synthetic_legacy_nonspin_dos(directory: Path, atoms: Atoms) -> None:
+    energies = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=float)
+    total = np.array([0.0, 1.0, 2.0, 1.0, 0.0], dtype=float)
+    total_integrated = np.linspace(0.0, 1.0, energies.size)
+    np.savetxt(
+        directory / "DOS0",
+        np.column_stack([energies, total, total_integrated]),
+        fmt="% .6f",
+    )
+
+    component_rows = [
+        {
+            "s": np.zeros_like(energies),
+            "p": np.array([0.0, 0.5, 1.0, 0.5, 0.0], dtype=float),
+            "d": np.zeros_like(energies),
+        },
+        {
+            "s": np.zeros_like(energies),
+            "p": np.zeros_like(energies),
+            "d": np.array([0.0, 0.25, 0.5, 0.25, 0.0], dtype=float),
+        },
+    ]
+    for atom_index, components in enumerate(component_rows[: len(atoms)], start=1):
+        columns = [energies, components["s"]]
+        for _ in range(3):
+            columns.append(components["p"])
+        for _ in range(5):
+            columns.append(components["d"])
+        np.savetxt(directory / f"DOS{atom_index}", np.column_stack(columns), fmt="% .6f")
 
 
 def _write_chgcar(path: Path, atoms: Atoms, density: np.ndarray) -> None:

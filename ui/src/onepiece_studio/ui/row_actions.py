@@ -18,6 +18,7 @@ from onepiece_studio.state import (
 __all__ = [
     "first_atoms",
     "is_atoms",
+    "open_selected_plot_atoms",
     "open_atoms_in_ase",
     "render_action_grid",
     "row_key_from_row",
@@ -76,6 +77,42 @@ def open_atoms_in_ase(value: Any, *, label: str) -> Path:
         start_new_session=True,
     )
     return path
+
+
+def open_selected_plot_atoms(
+    st: Any,
+    event: Any,
+    dataframe: pd.DataFrame,
+    *,
+    key_prefix: str,
+) -> int | str | None:
+    """Open the ASE structure for a newly selected row-level Plotly point."""
+
+    selected_index = selected_plot_index(event)
+    state_key = f"onepiece_studio_plot_ase_selection_{key_prefix}"
+    if selected_index is None:
+        st.session_state.pop(state_key, None)
+        return None
+    if selected_index not in dataframe.index:
+        return selected_index
+    row = dataframe.loc[selected_index]
+    if isinstance(row, pd.DataFrame):
+        return selected_index
+    atoms_column, atoms = first_atoms(row)
+    if atoms is None:
+        return selected_index
+    marker = row_key_from_row(row, selected_index)
+    if st.session_state.get(state_key) == marker:
+        return selected_index
+    st.session_state[state_key] = marker
+    try:
+        path = open_atoms_in_ase(atoms, label=str(row.get("Name", selected_index)))
+    except Exception as exc:
+        st.session_state.pop(state_key, None)
+        st.error(f"Could not open ASE viewer: {exc}")
+    else:
+        st.success(f"Opened {atoms_column} in ASE viewer. Temporary file: {path}")
+    return selected_index
 
 
 def render_action_grid(
@@ -170,6 +207,8 @@ def selected_plot_index(event: Any) -> int | str | None:
     if not customdata:
         return None
     raw = customdata[0]
+    if raw is None or raw == "":
+        return None
     try:
         return int(raw)
     except (TypeError, ValueError):

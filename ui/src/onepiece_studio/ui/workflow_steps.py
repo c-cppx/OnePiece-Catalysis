@@ -54,6 +54,7 @@ def _render_standard_operation_builder(st: Any, dataframe: pd.DataFrame) -> None
             "Calculate CO adsorption energy per CO",
             "CO adsorption analysis starter",
             "Adsorption + Gibbs analysis starter",
+            "Build free-energy expressions",
             "Count all detected elements",
             "Bader/VASP charge descriptors",
             "ASE geometry, site and QC descriptors",
@@ -94,6 +95,7 @@ def _render_add_derived_column(st: Any, dataframe: pd.DataFrame) -> None:
             "Normalize categorical values",
             "Count element into a column",
             "Count all elements into columns",
+            "Free-energy expression column",
             "Group rank",
             "Adsorption-energy columns from dataset references",
             "Custom pandas expression",
@@ -117,6 +119,8 @@ def _render_add_derived_column(st: Any, dataframe: pd.DataFrame) -> None:
         operation, suggested_name = _build_count_element_operation(st, dataframe, new_column)
     elif mode == "Count all elements into columns":
         operation, suggested_name = _build_count_all_elements_operation(st, dataframe)
+    elif mode == "Free-energy expression column":
+        operation, suggested_name = _build_free_energy_expression_operation(st, dataframe, new_column)
     elif mode == "Group rank":
         operation, suggested_name = _build_group_rank_operation(st, new_column, numeric_columns, all_columns)
     elif mode == "Adsorption-energy columns from dataset references":
@@ -302,6 +306,35 @@ def _build_count_all_elements_operation(
         "kind": "count_all_elements",
         "structure_column": structure_column,
         "label": f"count all detected elements from {structure_column} into columns",
+    }
+    return operation, suggested_name
+
+
+def _build_free_energy_expression_operation(
+    st: Any, dataframe: pd.DataFrame, new_column: str
+) -> tuple[dict[str, Any] | None, str]:
+    candidate_columns = [
+        column
+        for column in ("E", "G")
+        if column in dataframe.columns and pd.api.types.is_numeric_dtype(dataframe[column])
+    ]
+    numeric_columns = [
+        column for column in dataframe.columns if pd.api.types.is_numeric_dtype(dataframe[column])
+    ]
+    options = ["Auto"] + candidate_columns + [
+        column for column in numeric_columns if column not in set(candidate_columns)
+    ]
+    energy_choice = st.selectbox("Base energy column", options, key="onepiece_studio_free_energy_base_column")
+    suggested_name = "free_energy_expression"
+    st.caption(
+        "Builds one SymPy expression per row from the selected energy, composition, thermal terms, "
+        "temperature `T`, and elemental chemical potentials such as `mu_Cu`."
+    )
+    operation = {
+        "kind": "derive_free_energy_expressions",
+        "energy_column": "" if energy_choice == "Auto" else energy_choice,
+        "output_column": new_column or suggested_name,
+        "label": f"derive symbolic free-energy expressions into {new_column or suggested_name}",
     }
     return operation, suggested_name
 

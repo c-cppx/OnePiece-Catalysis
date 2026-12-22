@@ -64,4 +64,4 @@ to trust:
 
 For a longer worked example, see the generated homework report in:
 
-- `docs/reports/xarray_vasp_homework/`
+- `../OnePieceApplications/docs/reports/xarray_vasp_homework/`

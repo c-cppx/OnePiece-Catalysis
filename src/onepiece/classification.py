@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 import pandas as pd
+from ase.data import chemical_symbols
 
 from onepiece.workflow_config import ProjectWorkflowConfig
+
+_ELEMENT_SYMBOLS = frozenset(symbol for symbol in chemical_symbols if symbol)
 
 
 DEFAULT_ADSORBATES = frozenset(
@@ -24,11 +28,18 @@ DEFAULT_ADSORBATES = frozenset(
         "CH3OH",
         "CH3",
         "CH2",
+        "CH",
+        "C",
         "OH",
         "O",
         "Ox2",
         "H",
     }
+)
+
+_SURFACE_FACET_TOKENS = frozenset({"100", "110", "111", "211", "221", "001", "201", "112"})
+_SURFACE_FACET_PATTERN = re.compile(
+    rf"(?P<facet>{'|'.join(sorted(_SURFACE_FACET_TOKENS))})(?:_[A-Za-z0-9_-]+)?"
 )
 
 
@@ -71,7 +82,9 @@ def infer_record_kind(row: pd.Series) -> str:
     adsorbate = row.get("adsorbate")
     if not _is_missing_scalar(adsorbate) and str(adsorbate):
         return "adsorbed_surface"
-    if "/slabs/" in path_lower:
+    if "/cluster/" in path_lower:
+        return "cluster"
+    if "/slabs/" in path_lower or "/symmetricslab/" in path_lower:
         return "surface"
     if "/bulk" in path_lower:
         return "bulk"
@@ -100,35 +113,64 @@ def add_workflow_classification(
     else:
         df[adsorbate_column] = inferred_adsorbates
     df["record_kind"] = df.apply(infer_record_kind, axis=1)
-    df["workflow_system"] = df.apply(infer_quality_system, axis=1)
+    configured_systems = config.systems if config is not None else ()
+    df["workflow_system"] = df.apply(
+        lambda row: infer_quality_system(row, systems=configured_systems),
+        axis=1,
+    )
     df["workflow_facet"] = df.apply(infer_facet, axis=1)
     return df
 
 
-def infer_quality_system(row: pd.Series) -> str:
-    """Infer a compact material-system label from element counts and row kind."""
+def infer_quality_system(row: pd.Series, *, systems: Iterable[str] = ()) -> str:
+    """Infer a compact material-system label from configured systems or composition."""
     if str(row.get("record_kind", "")).lower() == "gas":
         return "gas"
-    elements = {
-        element
-        for element in ("Cu", "Ni", "Ga", "Zn", "Mg", "O", "Ca", "Al", "Na", "K")
-        if numeric_value(row.get(element)) > 0
-    }
-    if {"Cu", "Ga"} <= elements:
-        return "CuGa"
-    if {"Ni", "Mg", "O"} <= elements:
-        return "NiMgO"
-    if {"Cu"} == elements:
-        return "Cu"
-    if {"Ni"} == elements:
-        return "Ni"
-    if {"Ca", "O"} <= elements:
-        return "CaO"
-    if {"Zn", "O"} <= elements:
-        return "ZnO"
-    if {"Ga", "O"} <= elements:
-        return "GaOx"
-    return "other"
+    existing = str(row.get("system", "") or "").strip()
+    if existing:
+        return existing
+
+    elements = positive_element_symbols(row)
+    if not elements:
+        return "other"
+
+    configured = []
+    for system in systems:
+        system_elements = element_symbols_from_formula(system)
+        if system_elements and set(system_elements) <= set(elements):
+            configured.append((len(system_elements), str(system)))
+    if configured:
+        return sorted(configured, reverse=True)[0][1]
+    return "+".join(elements)
+
+
+def positive_element_symbols(row: pd.Series) -> tuple[str, ...]:
+    """Return element symbols with positive count columns, preserving table order."""
+    elements: list[str] = []
+    for column in row.index:
+        symbol = element_symbol_from_count_column(column)
+        if not symbol or symbol in elements:
+            continue
+        if numeric_value(row.get(column)) > 0:
+            elements.append(symbol)
+    return tuple(elements)
+
+
+def element_symbol_from_count_column(column: object) -> str:
+    text = str(column)
+    if text in _ELEMENT_SYMBOLS:
+        return text
+    if text.startswith("n_"):
+        candidate = text[2:]
+        if candidate in _ELEMENT_SYMBOLS:
+            return candidate
+    return ""
+
+
+def element_symbols_from_formula(value: object) -> tuple[str, ...]:
+    text = str(value or "")
+    symbols = re.findall(r"[A-Z][a-z]?", text)
+    return tuple(symbol for symbol in symbols if symbol in _ELEMENT_SYMBOLS)
 
 
 def infer_facet(row: pd.Series) -> str:
@@ -136,8 +178,9 @@ def infer_facet(row: pd.Series) -> str:
     text = f"{row.get('Path', '')}/{row.get('Name', '')}"
     parts = [part for part in Path(str(text)).parts if part]
     for part in parts:
-        if part in {"100", "110", "111", "211", "221", "001", "201", "112"}:
-            return part
+        match = _SURFACE_FACET_PATTERN.fullmatch(part)
+        if match:
+            return str(match.group("facet"))
     return ""
 
 
@@ -149,7 +192,7 @@ def numeric_value(value: object) -> float:
 def calculation_directory(
     row: pd.Series,
     *,
-    acf_path_column: str = "acf_path",
+    acf_path_column: str = "",
     calculation_path_column: str = "Path",
 ) -> Path | None:
     """Return the directory that should contain calculation files for a row."""

@@ -7,6 +7,7 @@ import os
 import platform
 import subprocess  # nosec B404
 import sys
+import tempfile
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _package_version
 from pathlib import Path
@@ -27,8 +28,6 @@ _STATUS_COLORS = {
     "[INFO]": "\033[36m",
 }
 _RESET = "\033[0m"
-
-
 def _use_color() -> bool:
     # https://no-color.org/ convention, plus only color real terminals so
     # piped output and CI logs stay plain.
@@ -52,18 +51,23 @@ def _studio_version() -> str:
         return "unknown (package not installed)"
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    startup_root: object | None = None,
+    startup_splash: object | None = None,
+) -> int:
     prog_name = Path(sys.argv[0]).stem if sys.argv and sys.argv[0] else "onepiece-studio"
     parser = argparse.ArgumentParser(
         prog=prog_name,
         description=(
-            "Launch OnePiece Studio. With no command, opens a welcome page "
-            "where you can pick the tutorial dataset, a local file, or a recent file."
+            "OnePiece Studio local DataFrame graph workbench. DataFrame states are "
+            "nodes and transformations are editable edges."
         ),
     )
     parser.add_argument("--version", action="version", version=f"onepiece-studio {_studio_version()}")
     subparsers = parser.add_subparsers(dest="command", required=False)
-    subparsers.add_parser("demo", help="Run the OnePiece Studio Streamlit demo.")
+    subparsers.add_parser("demo", help="Open the bundled demonstration dataset.")
     subparsers.add_parser(
         "tutorial",
         help="Open the bundled Catalysis-Hub tutorial dataset in OnePiece Studio.",
@@ -100,6 +104,46 @@ def main(argv: list[str] | None = None) -> int:
     crate_parser.add_argument("--name", default="OnePiece dataset", help="Dataset name for the RO-Crate root node.")
     crate_parser.add_argument("--description", default=None, help="Optional dataset description.")
     subparsers.add_parser("doctor", help="Check whether this environment is ready for OnePiece Studio.")
+    desktop_parser = subparsers.add_parser(
+        "desktop", help="Launch the local DataFrame graph workbench."
+    )
+    desktop_parser.add_argument("path", nargs="?", default=None, help="Optional HDF/Parquet/CSV dataset to open.")
+    desktop_parser.add_argument("--key", default="df", help="HDF key, defaults to 'df'.")
+    desktop_parser.add_argument(
+        "--run-all",
+        dest="run_all",
+        action="store_true",
+        default=False,
+        help="Run all transformations immediately after opening a workspace.",
+    )
+    workbench_parser = subparsers.add_parser(
+        "workbench",
+        help="Launch the generic DataFrame-node/transform-edge workbench.",
+    )
+    workbench_parser.add_argument(
+        "path", nargs="?", default=None, help="Optional DataFrame dataset to open."
+    )
+    workbench_parser.add_argument(
+        "--run-all",
+        dest="run_all",
+        action="store_true",
+        default=False,
+        help="Run all transformations immediately after opening a workspace.",
+    )
+    v2_parser = subparsers.add_parser(
+        "v2",
+        help="Launch the strict DataFrame-native V2 workflow tracer.",
+    )
+    v2_parser.add_argument(
+        "path", nargs="?", default=None, help="Optional V1 workbench JSON to inspect."
+    )
+    v3_parser = subparsers.add_parser(
+        "v3",
+        help="Launch the modular DataFrame-native Studio V3 frontend.",
+    )
+    v3_parser.add_argument(
+        "path", nargs="?", default=None, help="Optional V1 or V2 workbench JSON to open."
+    )
     args = parser.parse_args(argv)
 
     if args.command == "qa":
@@ -131,7 +175,47 @@ def main(argv: list[str] | None = None) -> int:
         print(_colorize_status_tags(report))
         return 0 if "[FAIL]" not in report else 1
 
-    if args.command in {None, "demo", "tutorial", "hdf"}:
+    if args.command == "desktop":
+        from onepiece_studio.dataframe_workbench import run_dataframe_workbench
+
+        kwargs = {"path": args.path, "run_all_on_startup": args.run_all}
+        if startup_root is not None:
+            kwargs.update(root=startup_root, splash=startup_splash)
+        return run_dataframe_workbench(**kwargs)
+
+    if args.command == "workbench":
+        from onepiece_studio.dataframe_workbench import run_dataframe_workbench
+
+        kwargs = {"path": args.path, "run_all_on_startup": args.run_all}
+        if startup_root is not None:
+            kwargs.update(root=startup_root, splash=startup_splash)
+        return run_dataframe_workbench(**kwargs)
+
+    if args.command == "v2":
+        from onepiece_studio.dataframe_workbench_v2 import run_dataframe_workbench_v2
+
+        kwargs = {"path": args.path}
+        if startup_root is not None:
+            kwargs.update(root=startup_root, splash=startup_splash)
+        return run_dataframe_workbench_v2(**kwargs)
+
+    if args.command == "v3":
+        from onepiece_studio.workbench_v3 import run_dataframe_workbench_v3
+
+        kwargs = {"path": args.path}
+        if startup_root is not None:
+            kwargs.update(root=startup_root, splash=startup_splash)
+        return run_dataframe_workbench_v3(**kwargs)
+
+    if args.command is None:
+        from onepiece_studio.workbench_v3 import run_dataframe_workbench_v3
+
+        kwargs = {}
+        if startup_root is not None:
+            kwargs.update(root=startup_root, splash=startup_splash)
+        return run_dataframe_workbench_v3(**kwargs)
+
+    if args.command in {"demo", "tutorial", "hdf"}:
         return _run_streamlit_app(args)
 
     return 0
@@ -207,7 +291,7 @@ def _installation_report() -> str:
         f"- executable: {sys.executable}",
     ]
     failures = 0
-    for module_name in ["streamlit", "pandas", "tables", "sympy", "ase", "plotly"]:
+    for module_name in ["streamlit", "tkinter", "pandas", "tables", "sympy", "ase", "plotly"]:
         try:
             module = importlib.import_module(module_name)
         except Exception as exc:
@@ -216,6 +300,33 @@ def _installation_report() -> str:
         else:
             version = getattr(module, "__version__", "unknown")
             lines.append(f"[PASS] import {module_name}: {version}")
+
+    try:
+        import tkinter
+
+        tcl = tkinter.Tcl()
+        patchlevel = str(tcl.call("info", "patchlevel"))
+    except Exception as exc:
+        lines.append(f"[FAIL] initialize Tcl/Tk runtime: {exc}")
+        failures += 1
+    else:
+        lines.append(f"[PASS] Tcl/Tk runtime: {patchlevel}")
+
+    try:
+        import numpy as np
+        import tables
+
+        with tempfile.TemporaryDirectory(prefix="onepiece-studio-doctor-") as directory:
+            with tables.open_file(str(Path(directory) / "abi-check.h5"), mode="w") as handle:
+                handle.root._v_attrs.numpy_version = np.__version__
+    except Exception as exc:
+        lines.append(f"[FAIL] PyTables/NumPy binary compatibility: {exc}")
+        failures += 1
+    else:
+        lines.append(
+            f"[PASS] PyTables/NumPy binary compatibility: numpy {np.__version__}, "
+            f"pytables {tables.__version__}"
+        )
 
     dataset = bundled_catalysis_hub_dataset()
     if dataset.exists():

@@ -17,6 +17,38 @@ def test_doctor_report_includes_core_checks() -> None:
     assert "[INFO] OnePiece Studio environment report" in report
     assert "python:" in report
     assert "bundled dataset:" in report
+    assert "import tkinter:" in report
+    assert "Tcl/Tk runtime:" in report
+    assert "PyTables/NumPy binary compatibility:" in report
+
+
+def test_main_desktop_launches_dataframe_workbench(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_run_dataframe_workbench(
+        path: str | None = None, *, run_all_on_startup: bool = False
+    ) -> int:
+        captured.update(path=path, run_all_on_startup=run_all_on_startup)
+        return 0
+
+    import onepiece_studio.dataframe_workbench as workbench
+
+    monkeypatch.setattr(
+        workbench, "run_dataframe_workbench", _fake_run_dataframe_workbench
+    )
+
+    code = cli.main(["desktop", "dataset.hdf", "--key", "created_frame"])
+
+    assert code == 0
+    assert captured == {"path": "dataset.hdf", "run_all_on_startup": False}
+
+    code = cli.main(["desktop", "workspace.onepiece-workbench.json", "--run-all"])
+
+    assert code == 0
+    assert captured == {
+        "path": "workspace.onepiece-workbench.json",
+        "run_all_on_startup": True,
+    }
 
 
 def test_main_tutorial_launches_bundled_dataset(monkeypatch, tmp_path: Path) -> None:

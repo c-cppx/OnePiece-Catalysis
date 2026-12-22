@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "onepiece-studio"
 version = "1.0.1"
-description = "Streamlit frontend package for OnePiece scientific datasets and workflows."
+description = "Local DataFrame graph workbench for OnePiece scientific datasets and workflows."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
@@ -18,12 +18,12 @@ maintainers = [
 keywords = [
   "materials-science",
   "computational-chemistry",
-  "streamlit",
+  "dataframe-workbench",
   "database-ui",
   "ase",
 ]
 classifiers = [
-  "Development Status :: 5 - Production/Stable",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
@@ -38,10 +38,20 @@ dependencies = [
   "pillow>=10.0",
   "streamlit>=1.36",
   "plotly>=5.20",
+  "kaleido>=1.2,<2",
+]
+
+[project.optional-dependencies]
+desktop = [
+  # tkinter is not a PyPI package. Use the repository environment.yml, which
+  # installs the matching Conda tk runtime with Python.
+  "pillow>=12.2.0",
+  "matplotlib>=3.10.9",
+  "pytest-timeout>=2.4.0",
 ]
 
 [project.scripts]
-onepiece-studio = "onepiece_studio.cli:main"
+onepiece-studio = "onepiece_studio_bootstrap:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -50,3 +60,6 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["onepiece_studio*"]
+
+[tool.setuptools.package-data]
+onepiece_studio = ["assets/*.png"]
